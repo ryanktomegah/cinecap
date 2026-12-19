@@ -1,0 +1,10 @@
+node_modules
+dist
+.cache
+out
+*.log
+assets/models/*.bin
+test/fixtures/*.mp4
+test/fixtures/*.mov
+test/fixtures/*
+!test/fixtures/README.md

@@ -1,0 +1,46 @@
+{
+  "result": { "language": "fr" },
+  "transcription": [
+    {
+      "offsets": { "from": 0, "to": 3000 },
+      "text": " On sort ce soir ? Elle répond \"J'ai l'linge\" à 10 000 francs.",
+      "tokens": [
+        { "text": "[_BEG_]", "offsets": { "from": 0, "to": 0 }, "id": 50365, "p": 0.9, "t_dtw": -1 },
+        { "text": " On", "offsets": { "from": 100, "to": 200 }, "id": 1, "p": 0.9, "t_dtw": 12 },
+        { "text": " sort", "offsets": { "from": 200, "to": 400 }, "id": 2, "p": 0.8, "t_dtw": 30 },
+        { "text": " ce", "offsets": { "from": 400, "to": 500 }, "id": 3, "p": 0.9, "t_dtw": 46 },
+        { "text": " so", "offsets": { "from": 500, "to": 600 }, "id": 4, "p": 0.6, "t_dtw": 60 },
+        { "text": "ir", "offsets": { "from": 600, "to": 700 }, "id": 5, "p": 1.0, "t_dtw": 66 },
+        { "text": " ?", "offsets": { "from": 700, "to": 800 }, "id": 6, "p": 0.9, "t_dtw": 90 },
+        { "text": " Elle", "offsets": { "from": 900, "to": 1000 }, "id": 7, "p": 0.9, "t_dtw": 100 },
+        { "text": " répond", "offsets": { "from": 1000, "to": 1200 }, "id": 8, "p": 0.9, "t_dtw": 112 },
+        { "text": " \"", "offsets": { "from": 1200, "to": 1200 }, "id": 9, "p": 0.9, "t_dtw": 130 },
+        { "text": "J", "offsets": { "from": 1200, "to": 1250 }, "id": 10, "p": 0.9, "t_dtw": 132 },
+        { "text": "'", "offsets": { "from": 1250, "to": 1260 }, "id": 11, "p": 0.9, "t_dtw": 133 },
+        { "text": "ai", "offsets": { "from": 1260, "to": 1300 }, "id": 12, "p": 0.9, "t_dtw": 134 },
+        { "text": " l", "offsets": { "from": 1300, "to": 1350 }, "id": 13, "p": 0.9, "t_dtw": 140 },
+        { "text": "'", "offsets": { "from": 1350, "to": 1360 }, "id": 14, "p": 0.9, "t_dtw": 141 },
+        { "text": "linge", "offsets": { "from": 1360, "to": 1600 }, "id": 15, "p": 0.9, "t_dtw": 150 },
+        { "text": "\"", "offsets": { "from": 1600, "to": 1600 }, "id": 16, "p": 0.9, "t_dtw": 170 },
+        { "text": " à", "offsets": { "from": 1700, "to": 1800 }, "id": 17, "p": 0.9, "t_dtw": 180 },
+        { "text": " 10", "offsets": { "from": 1800, "to": 2000 }, "id": 18, "p": 0.9, "t_dtw": 190 },
+        { "text": " 000", "offsets": { "from": 2000, "to": 2200 }, "id": 19, "p": 0.9, "t_dtw": 210 },
+        { "text": " francs", "offsets": { "from": 2200, "to": 2600 }, "id": 20, "p": 0.9, "t_dtw": 230 },
+        { "text": ".", "offsets": { "from": 2600, "to": 2700 }, "id": 21, "p": 0.9, "t_dtw": 280 },
+        { "text": "[_TT_150]", "offsets": { "from": 3000, "to": 3000 }, "id": 50515, "p": 0.9, "t_dtw": -1 }
+      ]
+    },
+    {
+      "offsets": { "from": 3000, "to": 4000 },
+      "text": " [Musique] Fin.",
+      "tokens": [
+        { "text": " [", "offsets": { "from": 3000, "to": 3000 }, "id": 30, "p": 0.5, "t_dtw": 300 },
+        { "text": "Mus", "offsets": { "from": 3000, "to": 3100 }, "id": 31, "p": 0.5, "t_dtw": 305 },
+        { "text": "ique", "offsets": { "from": 3100, "to": 3200 }, "id": 32, "p": 0.5, "t_dtw": 310 },
+        { "text": "]", "offsets": { "from": 3200, "to": 3300 }, "id": 33, "p": 0.5, "t_dtw": 320 },
+        { "text": " Fin", "offsets": { "from": 3400, "to": 3600 }, "id": 34, "p": 0.9, "t_dtw": 350 },
+        { "text": ".", "offsets": { "from": 3600, "to": 3700 }, "id": 35, "p": 0.9, "t_dtw": 380 }
+      ]
+    }
+  ]
+}

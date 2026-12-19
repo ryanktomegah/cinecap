@@ -1,0 +1,174 @@
+import type { GroupingOptions, StyleOptions, Treatment } from './core/types.js';
+
+export interface Preset {
+  description: string;
+  /** Applied on every frame shape. */
+  style: Partial<StyleOptions>;
+  /** Extra settings for tall (9:16) and wide (16:9) video. Applied after `style`. */
+  portrait?: Partial<StyleOptions>;
+  landscape?: Partial<StyleOptions>;
+  grouping?: Partial<GroupingOptions>;
+  /**
+   * Director: per-caption style overrides keyed by the treatment the content calls for (a number,
+   * a punchline, a question, an aside). Same fonts and colours for the whole video; only the key
+   * word's treatment changes. A user's own flags still win over these.
+   */
+  treatments?: Partial<Record<Treatment, Partial<StyleOptions>>>;
+}
+
+const key = (size: number, weight: number) => ({ key: { size, weight } });
+
+/** White-only "cinematic subtitle" looks share this base. */
+const CINEMATIC: Partial<StyleOptions> = {
+  font1: 'Inter',
+  accentKeyWords: false,
+  colorOverride: '#FFFFFF',
+  shadow: { enabled: true, color: '#000000', blur: 18, opacity: 0.35 },
+};
+const LONG_GROUPS: Partial<GroupingOptions> = { minWords: 2, maxWords: 7, maxChars: 40, maxKeyWords: 1 };
+
+/**
+ * Named looks. A preset is merged over DEFAULT_STYLE, then its portrait/landscape block, then any
+ * CLI flag. The first five were calibrated against a reference reel (docs/reference-calibration.md).
+ */
+export const PRESETS: Record<string, Preset> = {
+  headline: {
+    description: 'Bold sans block beside the face; key words in serif italic or heavy + hand-drawn underline.',
+    style: {
+      ...CINEMATIC,
+      font2: 'Instrument Serif',
+      typeScale: { minor: { size: 1, weight: 700 }, normal: { size: 1, weight: 700 }, key: { size: 1.9, weight: 800 } },
+      keyDecoration: 'mixed',
+      lineAlign: 'auto',
+      animation: 'slam',
+      director: 'on',
+      depth: 'auto',
+    },
+    landscape: { baseSize: 0.041 },
+    portrait: { baseSize: 0.075 },
+    grouping: { ...LONG_GROUPS, maxKeyWords: 2 },
+    treatments: {
+      // Ordinary lines: the key word in serif italic.
+      plain: { keyDecoration: 'none' },
+      // The big moment: heavy sans, hand-drawn underline, a little larger.
+      punch: { font2: null, keyDecoration: 'underline', typeScale: key(2.1, 900) },
+      // Numbers read best upright and heavy, never in a thin italic.
+      stat: { font2: null, keyDecoration: 'none', typeScale: key(2.3, 800) },
+      question: { keyDecoration: 'none', typeScale: key(2.0, 800) },
+      aside: { keyDecoration: 'none', typeScale: key(1, 700) },
+    },
+  },
+  float: {
+    description: 'Light sans beside the face; the key word floats in large and bold on its own line.',
+    style: {
+      ...CINEMATIC,
+      typeScale: { minor: { size: 1, weight: 400 }, normal: { size: 1, weight: 400 }, key: { size: 2.6, weight: 700 } },
+      keyOwnLine: true,
+      lineAlign: 'auto',
+      animation: 'float',
+      director: 'on',
+      depth: 'auto',
+    },
+    landscape: { baseSize: 0.036 },
+    portrait: { baseSize: 0.066 },
+    grouping: LONG_GROUPS,
+    treatments: {
+      punch: { typeScale: key(3.0, 800) },
+      stat: { typeScale: key(3.0, 700) },
+      question: { typeScale: key(2.2, 600) },
+      // An aside stays on one quiet block: no big word.
+      aside: { keyOwnLine: false, typeScale: key(1, 600) },
+    },
+  },
+  glow: {
+    description: 'Small sans with words lit as spoken; the key word in serif italic inside a glowing box.',
+    style: {
+      ...CINEMATIC,
+      font2: 'Instrument Serif',
+      typeScale: { minor: { size: 1, weight: 600 }, normal: { size: 1, weight: 600 }, key: { size: 1.6, weight: 400 } },
+      keyDecoration: 'box',
+      upcoming: 'ghost',
+      lineHeight: 1.13,
+      lineAlign: 'center',
+      animation: 'fade',
+      director: 'on',
+    },
+    portrait: { baseSize: 0.064 },
+    landscape: { baseSize: 0.034 },
+    grouping: LONG_GROUPS,
+    treatments: {
+      punch: { typeScale: key(1.9, 400) },
+      stat: { font2: null, typeScale: key(1.7, 700) },
+      question: { keyDecoration: 'none' },
+      aside: { keyDecoration: 'none', typeScale: key(1, 600) },
+    },
+  },
+  stack: {
+    description: 'Kinetic stack: small bold lines and one huge upper-case key word with an underline.',
+    style: {
+      ...CINEMATIC,
+      typeScale: { minor: { size: 0.8, weight: 700 }, normal: { size: 0.8, weight: 700 }, key: { size: 3.0, weight: 900 } },
+      keyUppercase: true,
+      keyOwnLine: true,
+      keyDecoration: 'underline',
+      lineAlign: 'center',
+      animation: 'slam',
+      director: 'on',
+      depth: 'auto',
+    },
+    portrait: { baseSize: 0.086 },
+    landscape: { baseSize: 0.045 },
+    grouping: LONG_GROUPS,
+    treatments: {
+      punch: { typeScale: key(3.4, 900) },
+      stat: { typeScale: key(3.4, 900), keyDecoration: 'none' },
+      question: { keyDecoration: 'none' },
+      aside: { keyOwnLine: false, keyUppercase: false, typeScale: key(0.8, 800) },
+    },
+  },
+  minimal: {
+    description: 'Quiet regular-weight sans, upcoming words dim, the key word in bold.',
+    style: {
+      ...CINEMATIC,
+      typeScale: { minor: { size: 1, weight: 400 }, normal: { size: 1, weight: 400 }, key: { size: 1, weight: 700 } },
+      upcoming: 'ghost',
+      lineHeight: 1.02,
+      lineAlign: 'center',
+      animation: 'float',
+      director: 'on',
+    },
+    portrait: { baseSize: 0.062 },
+    landscape: { baseSize: 0.033 },
+    grouping: LONG_GROUPS,
+    treatments: {
+      punch: { typeScale: key(1.25, 700) },
+      stat: { typeScale: key(1.25, 700) },
+      aside: { typeScale: key(1, 400) },
+    },
+  },
+  documentary: {
+    description: 'Montserrat, mixed sizes, words pop in as spoken, accent colour from the footage.',
+    style: { font1: 'Montserrat', font2: null, animation: 'pop' },
+  },
+  film: {
+    description: 'Serif italic key words that settle in from a soft blur, like a film title.',
+    style: { font1: 'Montserrat', font2: 'Playfair Display', animation: 'cinematic' },
+  },
+  punch: {
+    description: 'Condensed capitals with an outline; loud short-form energy.',
+    style: {
+      font1: 'Anton',
+      font2: null,
+      uppercase: true,
+      animation: 'pop',
+      stroke: { enabled: true, color: '#000000', width: 3 },
+    },
+  },
+  karaoke: {
+    description: 'Whole caption shown dim, the spoken word lit with an accent box.',
+    style: { font1: 'Poppins', font2: null, animation: 'highlight' },
+  },
+};
+
+/** Default look per frame shape when no preset is given. */
+export const DEFAULT_PRESET = { portrait: 'stack', landscape: 'headline' } as const;

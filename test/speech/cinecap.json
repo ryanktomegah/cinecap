@@ -1,0 +1,10 @@
+{
+  "language": "en",
+  "source": "whisper.cpp",
+  "words": [
+    { "text": "a", "startMs": 1240, "endMs": 1300, "confidence": 0.9 },
+    { "text": "large", "startMs": 1300, "endMs": 1600, "confidence": null },
+    { "text": "language", "startMs": 1600, "endMs": 1900, "confidence": 0.8 },
+    { "text": "model.", "startMs": 1900, "endMs": 2100, "confidence": 0.7 }
+  ]
+}

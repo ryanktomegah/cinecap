@@ -1,0 +1,10 @@
+WEBVTT
+Language: fr
+
+NOTE synthetic fixture for cinecap tests
+
+00:00:00.500 --> 00:00:01.500 align:center line:90%
+<v Ana>Bonjour à tous
+
+00:01.600 --> 00:03.000
+<00:00:01.600><c>On</c><00:00:01.900><c> sort</c><00:00:02.400><c> ce soir ?</c>

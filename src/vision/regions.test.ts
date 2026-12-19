@@ -1,0 +1,324 @@
+import { describe, expect, it } from 'vitest';
+import { SOCIAL_SAFE_AREA, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SceneAnalysis } from '../core/types.js';
+import { avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, planAuto, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
+
+const PORTRAIT = { w: 1080, h: 1920 };
+const LANDSCAPE = { w: 1920, h: 1080 };
+
+function scene(size: { w: number; h: number }, durationMs: number, faceAt: (t: number) => Face[], cuts: number[] = []): SceneAnalysis {
+  const faces = [];
+  for (let t = 0; t < durationMs; t += 250) faces.push({ tMs: t, faces: faceAt(t) });
+  return {
+    video: { path: 'x.mp4', width: size.w, height: size.h, fps: 30, durationMs, hasAudio: true },
+    faces,
+    cuts,
+    palette: [],
+    baseColor: '#f5f5f5',
+    accentColor: null,
+  };
+}
+const face = (x: number, y: number, w: number, h: number, score = 0.9): Face => ({ x, y, w, h, score });
+const groups = (durationMs: number, every = 1200): CaptionGroup[] =>
+  Array.from({ length: Math.ceil(durationMs / every) }, (_, i) => ({ id: i, startMs: i * every, endMs: (i + 1) * every, words: [] }));
+
+const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const inside = (r: Region, s: { l: number; r: number; t: number; b: number }) =>
+  r.x >= s.l - 1e-9 && r.x + r.w <= s.r + 1e-9 && r.y >= s.t - 1e-9 && r.y + r.h <= s.b + 1e-9;
+
+describe('presets', () => {
+  const presets: PositionPreset[] = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
+  it('portrait presets stay inside the TikTok/Reels safe area', () => {
+    for (const p of presets) expect(inside(presetRegion(p as Exclude<PositionPreset, 'auto'>, true), PORTRAIT_SAFE)).toBe(true);
+    expect(presetRegion('bottom', true).y + presetRegion('bottom', true).h).toBeLessThanOrEqual(0.84);
+    expect(presetRegion('top-right', true).x + presetRegion('top-right', true).w).toBeLessThanOrEqual(0.88);
+  });
+  it('landscape presets keep 5 % margins and map align/vAlign', () => {
+    for (const p of presets) expect(inside(presetRegion(p as Exclude<PositionPreset, 'auto'>, false), LANDSCAPE_SAFE)).toBe(true);
+    expect(presetRegion('top-left', false)).toMatchObject({ align: 'left', vAlign: 'top' });
+    expect(presetRegion('bottom-right', false)).toMatchObject({ align: 'right', vAlign: 'bottom' });
+  });
+  it('chooseRegions returns one region per group, ignoring faces for fixed presets', () => {
+    const sc = scene(PORTRAIT, 5000, () => [face(0.3, 0.6, 0.4, 0.2)]);
+    const rs = chooseRegions(groups(5000), sc, 'top');
+    expect(rs).toHaveLength(groups(5000).length);
+    expect(new Set(rs.map((r) => JSON.stringify(r))).size).toBe(1);
+  });
+});
+
+describe('auto — portrait', () => {
+  it('places the block below the chin, on the chest, centred on the face', () => {
+    const f = face(0.35, 0.18, 0.3, 0.2); // face bottom 0.38
+    const rs = chooseRegions(groups(6000), scene(PORTRAIT, 6000, () => [f]), 'auto');
+    const r = rs[0]!;
+    expect(r.y).toBeCloseTo(0.41, 2);
+    expect(r.y + r.h).toBeLessThanOrEqual(0.84);
+    expect(r.h).toBeGreaterThanOrEqual(0.3); // roomy for 0.086 × width text
+    expect(r.w).toBeCloseTo(0.82, 5);
+    expect(r.x).toBeCloseTo(0.06, 5); // full safe band 0.06–0.88
+    expect(r.align).toBe('center');
+    expect(r.vAlign).toBe('top');
+    expect(intersects(r, f)).toBe(false);
+  });
+
+  it('goes above the head when the face is low (chin near the UI zone)', () => {
+    const f = face(0.36, 0.5, 0.36, 0.27); // bottom 0.77 → only 0.04 below
+    const r = chooseRegions(groups(4000), scene(PORTRAIT, 4000, () => [f]), 'auto')[0]!;
+    expect(r.y + r.h).toBeLessThanOrEqual(0.47 + 1e-9);
+    expect(r.y).toBeGreaterThanOrEqual(PORTRAIT_SAFE.t);
+    expect(r.vAlign).toBe('bottom');
+    expect(intersects(r, f)).toBe(false);
+  });
+
+  it('no face → lower middle (0.56–0.80)', () => {
+    const r = chooseRegions(groups(3000), scene(PORTRAIT, 3000, () => []), 'auto')[0]!;
+    expect(r.y).toBeCloseTo(0.56, 5);
+    expect(r.y + r.h).toBeCloseTo(0.8, 5);
+  });
+
+  it('empty face samples (no analysis) still yields a region per group', () => {
+    const sc = scene(PORTRAIT, 3000, () => []);
+    sc.faces = [];
+    expect(chooseRegions(groups(3000), sc, 'auto')).toHaveLength(3);
+  });
+
+  it('uses the biggest face as speaker and does not cover a second persistent face', () => {
+    const speaker = face(0.1, 0.15, 0.34, 0.2);
+    const other = face(0.55, 0.5, 0.2, 0.12); // sits where a below-chin block would go
+    const sc = scene(PORTRAIT, 5000, () => [other, speaker]);
+    const r = chooseRegions(groups(5000), sc, 'auto')[0]!;
+    expect(intersects(r, speaker)).toBe(false);
+    expect(intersects(r, other)).toBe(false);
+    expect(r.h).toBeGreaterThanOrEqual(0.14);
+  });
+});
+
+describe('auto — landscape', () => {
+  it('puts the block just right of the face, flush-left, centred on mouth level', () => {
+    const f = face(0.2, 0.3, 0.15, 0.3);
+    const r = chooseRegions(groups(4000), scene(LANDSCAPE, 4000, () => [f]), 'auto')[0]!;
+    expect(r.x).toBeCloseTo(0.41, 2); // face right 0.35 + gap 0.4 × 0.15
+    expect(r.x + r.w).toBeCloseTo(0.95, 5);
+    const mouth = f.y + 0.72 * f.h;
+    expect(r.y + r.h / 2).toBeCloseTo(mouth, 2);
+    expect(r.y).toBeLessThan(f.y + 0.35 * f.h); // tall blocks can reach eye level
+    expect(r).toMatchObject({ align: 'left', vAlign: 'middle' });
+  });
+
+  it('keeps the face gap within 0.04–0.08 of width', () => {
+    const small = chooseRegions(groups(2000), scene(LANDSCAPE, 2000, () => [face(0.2, 0.3, 0.05, 0.1)]), 'auto')[0]!;
+    const big = chooseRegions(groups(2000), scene(LANDSCAPE, 2000, () => [face(0.1, 0.2, 0.3, 0.5)]), 'auto')[0]!;
+    expect(small.x - 0.25).toBeCloseTo(0.04, 5);
+    expect(big.x - 0.4).toBeCloseTo(0.08, 5);
+  });
+
+  it('mirrors to the left side, flush-right, when the speaker is on the right', () => {
+    const f = face(0.65, 0.3, 0.15, 0.3);
+    const r = chooseRegions(groups(4000), scene(LANDSCAPE, 4000, () => [f]), 'auto')[0]!;
+    expect(r.x).toBeCloseTo(0.05, 5);
+    expect(r.x + r.w).toBeCloseTo(0.59, 2);
+    expect(r.align).toBe('right');
+  });
+
+  it('a face near the top still gets a roomy (≥ 0.4) region', () => {
+    const r = chooseRegions(groups(2000), scene(LANDSCAPE, 2000, () => [face(0.2, 0.02, 0.12, 0.15)]), 'auto')[0]!;
+    expect(r.h).toBeGreaterThanOrEqual(0.4 - 1e-9);
+    expect(r.y).toBeGreaterThanOrEqual(0.05);
+  });
+
+  it('centred face with no room on either side → lower third clear of the face', () => {
+    const f = face(0.3, 0.1, 0.4, 0.5);
+    const r = chooseRegions(groups(4000), scene(LANDSCAPE, 4000, () => [f]), 'auto')[0]!;
+    expect(r.y).toBeGreaterThanOrEqual(0.62);
+    expect(r.y + r.h).toBeLessThanOrEqual(0.95);
+    expect(intersects(r, f)).toBe(false);
+  });
+
+  it('no face → lower third', () => {
+    const r = chooseRegions(groups(3000), scene(LANDSCAPE, 3000, () => []), 'auto')[0]!;
+    expect(r.y).toBeCloseTo(0.66, 5);
+  });
+});
+
+describe('auto — stability', () => {
+  it('small face jitter never changes the region from group to group', () => {
+    let k = 0;
+    const jitter = () => {
+      k++;
+      const d = ((k * 7919) % 11) / 1000 - 0.005; // ±0.005 deterministic noise
+      return [face(0.35 + d, 0.18 - d, 0.3 + d, 0.2)];
+    };
+    const rs = chooseRegions(groups(20000, 900), scene(PORTRAIT, 20000, jitter), 'auto');
+    expect(new Set(rs.map((r) => JSON.stringify(r))).size).toBe(1);
+  });
+
+  it('a single-frame detection glitch does not move the block', () => {
+    const f = face(0.35, 0.18, 0.3, 0.2);
+    const sc = scene(PORTRAIT, 8000, (t) => (t === 4000 ? [face(0.05, 0.6, 0.3, 0.2)] : [f]));
+    const rs = chooseRegions(groups(8000, 800), sc, 'auto');
+    expect(new Set(rs.map((r) => JSON.stringify(r))).size).toBe(1);
+  });
+
+  it('re-places at a scene cut', () => {
+    const sc = scene(PORTRAIT, 8000, (t) => (t < 4000 ? [face(0.35, 0.18, 0.3, 0.2)] : [face(0.36, 0.5, 0.36, 0.27)]), [4000]);
+    const gs = groups(8000, 1000);
+    const rs = chooseRegions(gs, sc, 'auto');
+    expect(rs[0]!.vAlign).toBe('top'); // below chin
+    expect(rs[5]!.vAlign).toBe('bottom'); // above head
+    expect(JSON.stringify(rs[0])).toBe(JSON.stringify(rs[3]));
+    expect(JSON.stringify(rs[4])).toBe(JSON.stringify(rs[7]));
+  });
+
+  it('within a shot only moves after a large, sustained move (hysteresis)', () => {
+    const sc = scene(PORTRAIT, 10000, (t) => (t < 5000 ? [face(0.35, 0.18, 0.3, 0.2)] : [face(0.36, 0.5, 0.36, 0.27)]));
+    const plan = planAuto(sc);
+    expect(plan).toHaveLength(2);
+    expect(plan[1]!.startMs).toBe(5000);
+  });
+
+  it('a large but brief move (< sustain) does not split the shot', () => {
+    const sc = scene(PORTRAIT, 10000, (t) => (t >= 5000 && t < 5500 ? [face(0.36, 0.5, 0.36, 0.27)] : [face(0.35, 0.18, 0.3, 0.2)]));
+    expect(planAuto(sc)).toHaveLength(1);
+  });
+});
+
+describe('helpers', () => {
+  it('buildTracks links the same face across samples and ranks by area × persistence', () => {
+    const big = face(0.1, 0.1, 0.3, 0.3);
+    const small = face(0.7, 0.1, 0.1, 0.1);
+    const tracks = buildTracks([
+      { tMs: 0, faces: [small, big] },
+      { tMs: 250, faces: [face(0.11, 0.1, 0.3, 0.3)] },
+      { tMs: 500, faces: [small, face(0.12, 0.1, 0.3, 0.3)] },
+    ]);
+    expect(tracks).toHaveLength(2);
+    expect(tracks[0]!.faces).toHaveLength(3);
+    expect(tracks[1]!.faces).toHaveLength(2);
+  });
+
+  it('avoidBoxes keeps the largest piece or gives up', () => {
+    const r: Region = { x: 0.1, y: 0.1, w: 0.8, h: 0.8, align: 'center', vAlign: 'middle' };
+    const out = avoidBoxes(r, [{ x: 0.1, y: 0.1, w: 0.8, h: 0.3 }], 0.2, 0.1)!;
+    expect(out.y).toBeCloseTo(0.42, 5);
+    expect(avoidBoxes(r, [{ x: 0, y: 0, w: 1, h: 1 }], 0.2, 0.1)).toBeNull();
+  });
+});
+
+describe('auto — burned-in text', () => {
+  const withText = (sc: SceneAnalysis, t: { x: number; y: number; w: number; h: number; fromMs: number; toMs: number }) => {
+    sc.textRegions = [{ ...t, score: 0.99 }];
+    return sc;
+  };
+
+  it('trims the above-head region to below a burned caption band at the top', () => {
+    const f = face(0.36, 0.5, 0.36, 0.27); // low face → above head
+    const sc = withText(scene(PORTRAIT, 6000, () => [f]), { x: 0.08, y: 0.11, w: 0.8, h: 0.15, fromMs: 0, toMs: 6000 });
+    const r = chooseRegions(groups(6000), sc, 'auto')[0]!;
+    expect(r.y).toBeGreaterThanOrEqual(0.26);
+    expect(intersects(r, sc.textRegions![0]!)).toBe(false);
+    expect(intersects(r, f)).toBe(false);
+    expect(r.vAlign).toBe('bottom');
+  });
+
+  it('only avoids text while it is on screen', () => {
+    const f = face(0.36, 0.5, 0.36, 0.27);
+    const sc = withText(scene(PORTRAIT, 8000, () => [f], [4000]), { x: 0.08, y: 0.11, w: 0.8, h: 0.15, fromMs: 0, toMs: 3500 });
+    const rs = chooseRegions(groups(8000, 1000), sc, 'auto');
+    expect(rs[0]!.y).toBeGreaterThanOrEqual(0.26);
+    expect(rs[5]!.y).toBeLessThan(0.26); // after the cut the caption is gone
+  });
+
+  it('never covers text even when nothing clears the speaker (fallback)', () => {
+    // Face fills the frame; text band across the middle.
+    const f = face(0.05, 0.1, 0.9, 0.75);
+    const sc = withText(scene(PORTRAIT, 3000, () => [f]), { x: 0.0, y: 0.45, w: 1, h: 0.1, fromMs: 0, toMs: 3000 });
+    const r = chooseRegions(groups(3000), sc, 'auto')[0]!;
+    expect(intersects(r, sc.textRegions![0]!)).toBe(false);
+  });
+
+  it('landscape: text beside the face pushes the block to the other side or below', () => {
+    const f = face(0.2, 0.3, 0.15, 0.3);
+    const sc = withText(scene(LANDSCAPE, 4000, () => [f]), { x: 0.45, y: 0.1, w: 0.5, h: 0.8, fromMs: 0, toMs: 4000 });
+    const r = chooseRegions(groups(4000), sc, 'auto')[0]!;
+    expect(intersects(r, sc.textRegions![0]!)).toBe(false);
+    expect(intersects(r, f)).toBe(false);
+  });
+});
+
+describe('safe area (StyleOptions.safeArea → AutoOptions.safeArea)', () => {
+  const social = { safeArea: SOCIAL_SAFE_AREA };
+  const A = SOCIAL_SAFE_AREA;
+  const S = { l: A.left, r: 1 - A.right, t: A.top, b: 1 - A.bottom }; // SOCIAL_SAFE_AREA as a rectangle
+  const presets: Exclude<PositionPreset, 'auto'>[] = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
+  const withText = (sc: SceneAnalysis, ...t: Array<{ x: number; y: number; w: number; h: number; fromMs: number; toMs: number }>) => ({
+    ...sc,
+    textRegions: t.map((b) => ({ ...b, score: 0.95 })),
+  });
+
+  it('is the frame minus its bands, with a 5 % floor; unset keeps the placement margins', () => {
+    const r = safeRect(true, SOCIAL_SAFE_AREA);
+    for (const k of ['l', 'r', 't', 'b'] as const) expect(r[k]).toBeCloseTo(S[k], 9);
+    expect(safeRect(true, { top: 0, right: 0, bottom: 0, left: 0 })).toEqual({ l: 0.05, r: 0.95, t: 0.05, b: 0.95 });
+    expect(safeRect(true)).toBe(PORTRAIT_SAFE);
+    expect(safeRect(false)).toBe(LANDSCAPE_SAFE);
+  });
+
+  it('fixed presets stay inside it (portrait and landscape)', () => {
+    for (const p of presets) {
+      expect(inside(presetRegion(p, true, SOCIAL_SAFE_AREA), S), p).toBe(true);
+      expect(inside(presetRegion(p, false, SOCIAL_SAFE_AREA), S), p).toBe(true);
+      const rs = chooseRegions(groups(3000), scene(PORTRAIT, 3000, () => []), p, social);
+      for (const r of rs) expect(inside(r, S), p).toBe(true);
+    }
+  });
+
+  it('auto regions stay inside it whatever the face does (sweep)', () => {
+    for (const portrait of [true, false]) {
+      for (let y = 0.05; y < 0.8; y += 0.07) {
+        for (const h of [0.12, 0.25, 0.4]) {
+          for (const x of [0.05, 0.3, 0.55]) {
+            const f = face(x, y, h * (portrait ? 0.56 : 1.78) * 0.8, h);
+            const sc = scene(portrait ? PORTRAIT : LANDSCAPE, 3000, () => [f]);
+            for (const r of chooseRegions(groups(3000), sc, 'auto', social)) expect(inside(r, S), `${portrait} ${x} ${y} ${h} ${JSON.stringify(r)}`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('portrait: when the chin band no longer fits above the bottom band, the block moves above the head', () => {
+    const f = face(0.36, 0.38, 0.36, 0.27); // chin 0.65: 0.16 left before 0.84, 0.10 before 0.78
+    const before = chooseRegions(groups(4000), scene(PORTRAIT, 4000, () => [f]), 'auto')[0]!;
+    expect(before.y).toBeGreaterThan(f.y + f.h); // without a safe area: below the chin, into 0.78–0.84
+    expect(before.y + before.h).toBeGreaterThan(0.78);
+    const r = chooseRegions(groups(4000), scene(PORTRAIT, 4000, () => [f]), 'auto', social)[0]!;
+    expect(r.y + r.h).toBeLessThanOrEqual(f.y);
+    expect(r.y).toBeGreaterThanOrEqual(0.1 - 1e-9);
+    expect(r.vAlign).toBe('bottom');
+  });
+
+  it('portrait: no room above or below → the region shrinks, still inside the bands', () => {
+    const f = face(0.3, 0.2, 0.42, 0.5); // fills 0.20–0.70: 0.07 above (after 0.03 gap), 0.05 below
+    const r = chooseRegions(groups(3000), scene(PORTRAIT, 3000, () => [f]), 'auto', social)[0]!;
+    expect(inside(r, S)).toBe(true);
+  });
+
+  it('a glyph (logo, mic flag) is covered when avoiding it would gut the region; a text line never is', () => {
+    const f = face(0.27, 0.15, 0.48, 0.38); // chin 0.53, like the podcast close-up
+    const logo = { x: 0.48, y: 0.57, w: 0.13, h: 0.065, fromMs: 0, toMs: 4000 }; // 140 × 125 px "E" on the mic
+    const r = chooseRegions(groups(4000), withText(scene(PORTRAIT, 4000, () => [f]), logo), 'auto', social)[0]!;
+    expect(r.y).toBeCloseTo(0.56, 2); // right under the chin, over the logo…
+    expect(r.y + r.h).toBeCloseTo(1 - SOCIAL_SAFE_AREA.bottom, 5);
+    expect(r.w).toBeCloseTo(1 - SOCIAL_SAFE_AREA.left - SOCIAL_SAFE_AREA.right, 5);
+    expect(r.vAlign).toBe('bottom'); // …but the block sits at its bottom: short blocks clear the logo
+    expect(chooseRegions(groups(4000), scene(PORTRAIT, 4000, () => [f]), 'auto', social)[0]!.vAlign).toBe('top'); // no logo: hug the chin
+    // The same box as a line of burned-in text (wide): never covered.
+    const line = { ...logo, x: 0.2, w: 0.6 };
+    const r2 = chooseRegions(groups(4000), withText(scene(PORTRAIT, 4000, () => [f]), line), 'auto', social)[0]!;
+    expect(intersects(r2, line)).toBe(false);
+    expect(inside(r2, S)).toBe(true);
+    // A glyph near the region's edge is avoided when that costs little.
+    const corner = { x: 0.78, y: 0.72, w: 0.06, h: 0.03, fromMs: 0, toMs: 4000 };
+    const r3 = chooseRegions(groups(4000), withText(scene(PORTRAIT, 4000, () => [f]), corner), 'auto', social)[0]!;
+    expect(intersects(r3, corner)).toBe(false);
+  });
+});

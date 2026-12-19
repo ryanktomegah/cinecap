@@ -1,0 +1,157 @@
+---
+name: cinecap
+description: Burn cinematic, word-timed captions into talking-head video (interviews, podcasts, reels, TikTok/Shorts, talks) with the free cinecap CLI, running locally. Use when the user wants captions or subtitles on a video, a captioned reel or short, an SRT/VTT, or a transparent captions overlay for an editor. Covers install, getting names and jargon right in the transcript, choosing a look, checking frames and fixing captions.
+license: Apache-2.0
+compatibility: macOS or Linux with Node 20+, ffmpeg/ffprobe and whisper.cpp. Runs offline; nothing is uploaded.
+---
+
+# cinecap
+
+cinecap turns a talking-head video into a captioned one: it transcribes the speech locally (whisper.cpp),
+groups words into short captions with one key word each, places them around the speaker's face, and can
+tuck a big key word behind the speaker. Everything runs on the user's machine.
+
+You are the quality layer. cinecap's speech recognition does not know who is talking or what their
+company is called; you do. Follow the steps below in order and don't skip the transcript check.
+
+## 1. Make sure it's installed
+
+```bash
+cinecap --version
+```
+
+If that fails, install it (tell the user first: whisper.cpp's `small` speech model, 466 MB, is
+downloaded on the first run):
+
+```bash
+brew install ffmpeg whisper-cpp            # Linux: your package manager, or build whisper.cpp
+git clone https://github.com/ryanktomegah/cinecap && cd cinecap
+pnpm install && pnpm build && npm install --global .
+```
+
+## 2. Get the context (ask only what you can't infer)
+
+- **Where will it be posted?** Tall 9:16 (TikTok, Reels, Shorts) or wide 16:9 (YouTube, LinkedIn,
+  a website). cinecap picks the look and keeps 9:16 captions clear of the apps' buttons by itself.
+- **Who is speaking, and which names or terms will come up?** People, companies, products, places,
+  acronyms, jargon. Use the user's message, the file name and what you hear in the transcript.
+- **Language**, if it isn't obvious.
+
+## 3. Transcribe first, then fix what the recognition got wrong
+
+```bash
+cinecap transcribe talk.mp4 --vocab "Name One, Company, Product, ACRONYM" -o talk.transcript.json
+```
+
+The command prints the transcript, one line per sentence, in about 5–10 s for a minute of speech.
+`--vocab` hints at spellings, but it often isn't enough on its own, so **always read the whole transcript**.
+Look for:
+- misheard names, brands, jargon and numbers ("Anthropa" for "Anthropic", "squeeze, do, and tend" for
+  "SWEs do end to end");
+- words that were never said, which recognition sometimes adds at the end.
+
+Fix only recognition errors. Don't paraphrase, tidy grammar, translate or remove filler words: the
+captions must say what was said.
+
+Run the same command again with one `--fix "wrong words=right words"` per error. It is instant
+because the speech is cached:
+
+```bash
+cinecap transcribe talk.mp4 --vocab "Name One, Company, Product, ACRONYM" \
+  --fix "Anthropa=Anthropic" --fix "do and tend=do end to end" --fix "Not.=" -o talk.transcript.json
+```
+
+- Copy the wrong words exactly as printed. Case and punctuation don't matter, and only whole words match.
+- The word count can change.
+- A fix that matches nothing fails with a message, so you know.
+- `wrong=` with nothing after the `=` deletes those words.
+- Untouched words keep their exact timing.
+- Repeat the same `--vocab`, `-m` and `-l` as the first run. Anything different means a new recognition
+  run, with different words.
+
+You can also edit the `text` of words in `talk.transcript.json`, which has one word per line. Words
+you insert without times are placed between their neighbours. Use either `--fix` or hand edits on a
+given file, not both: a re-run overwrites the file.
+
+If a passage is unintelligible, leave it as it is and tell the user.
+
+## 4. Choose a look
+
+| Look | Use it for |
+|---|---|
+| `headline` (default for 16:9) | Interviews, podcasts. A bold block beside the face, with a heavy, underlined or serif-italic key word. |
+| `stack` (default for 9:16) | Reels and shorts. Small lines and one huge capitalised key word. |
+| `float` | Calm, premium talks. Light text, and the key word floats in large and bold. |
+| `glow` | Upbeat content. Upcoming words are dimmed, and the key word sits in a glowing box. |
+| `minimal` | Quiet or serious content. Small text, and the key word is set in bold. |
+| `documentary`, `film`, `punch`, `karaoke` | Other looks. Run `cinecap presets` to see them all. |
+
+Keep the default unless the user asks for something else or the content clearly calls for another look.
+Each caption already varies by content: numbers come out big, punchlines are underlined, asides stay quiet.
+
+## 5. Render a short test, then the whole video
+
+Render about 15 seconds first, so the user sees the look quickly:
+
+```bash
+cinecap talk.mp4 -t talk.transcript.json -p headline --from 0 --to 15 -o talk.test.mp4
+```
+
+Then render the whole video, and keep the timeline so it stays editable:
+
+```bash
+cinecap talk.mp4 -t talk.transcript.json -p headline \
+  --timeline talk.timeline.json --srt talk.srt -o talk.captioned.mp4
+```
+
+Set the user's expectations about time. On a laptop (measured on an 8 GB M2 Air), a first run takes
+about 2.5× the clip length: about 70 s for a 27 s 1080p clip at 60 fps. Cutting the speaker out for the "behind
+the speaker" effect is the slow part. A re-render after you fix words takes a fraction of the clip length
+(16 s for that same clip), because the transcript and the cutouts are cached frame by frame.
+
+## 6. Check your own work before you hand it over
+
+Make a contact sheet and look at it:
+
+```bash
+ffmpeg -v error -i talk.captioned.mp4 -vf "fps=1/2,scale=480:-2,tile=4x4" -frames:v 1 -y talk.sheet.png
+```
+
+Check that:
+- every caption reads clearly;
+- no caption covers a face;
+- key words are the right ones;
+- names are spelled right;
+- nothing looks glitchy where a word goes behind the speaker.
+
+If you can't view images, run `cinecap talk.mp4 -t talk.transcript.json --no-video --preview preview/`
+and ask the user to open `preview/index.html`.
+
+## 7. Fix specific captions
+
+- **Wrong words:** fix the transcript (step 3) and run step 5 again. Don't edit word text in the
+  timeline, because word positions are already computed there.
+- **Position, size or colour:** edit `talk.timeline.json`. Each word has `x`, `y`, `fontSizePx` and
+  `color`, and each group has `startMs` and `endMs`. Then re-render without recomputing anything:
+  ```bash
+  cinecap render talk.timeline.json -o talk.captioned.mp4
+  ```
+- **A different take of the per-caption variety:** add `--seed 2`, `--seed 3` and so on.
+- **A word should never go behind the speaker:** use `--depth off`.
+
+## Useful options
+
+| Option | What it does |
+|---|---|
+| `--overlay` | Transparent captions-only file (ProRes 4444 `.mov`) for Premiere, Resolve or Final Cut, instead of burning in |
+| `--srt f.srt`, `--vtt f.vtt` | Subtitle sidecar files |
+| `-l fr` | Spoken language, if detection is wrong (French gets French punctuation and guillemets) |
+| `-m large-v3-turbo` | Bigger, more accurate speech model; a one-time download of about 1.6 GB, so ask the user first |
+| `--safe-area social`, `--safe-area none` | Keep captions out of app UI; `social` is the default for 9:16 |
+| `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
+
+## Rules
+
+- Never upload the user's video or transcript anywhere. cinecap is local on purpose.
+- Captions are verbatim speech. Correct recognition errors only.
+- Show the user a test or contact sheet before a long full render when the look hasn't been agreed yet.

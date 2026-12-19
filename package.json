@@ -1,0 +1,39 @@
+{
+  "name": "cinecap",
+  "version": "0.1.0",
+  "description": "Open-source cinematic captions: word-timed, emphasis-aware, face-aware captions burned into video.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "cinecap": "./bin/cinecap.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx src/cli/main.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "commander": "^15.1.0",
+    "esbuild": "^0.28.2",
+    "onnxruntime-node": "^1.31.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ryanktomegah/cinecap.git"
+  },
+  "homepage": "https://github.com/ryanktomegah/cinecap#readme",
+  "bugs": {
+    "url": "https://github.com/ryanktomegah/cinecap/issues"
+  }
+}

@@ -1,0 +1,296 @@
+#!/usr/bin/env node
+import { Command, InvalidArgumentError, Option } from 'commander';
+import { existsSync } from 'node:fs';
+import { SOCIAL_SAFE_AREA, type AnimationStyle, type PositionPreset, type SafeArea, type StyleOptions } from '../core/types.js';
+import { registerFonts } from '../layout/index.js';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join, parse, resolve } from 'node:path';
+import { captionVideo, defaultOutput, getTranscript, renderTimelineFile, type LlmConfig } from '../pipeline.js';
+import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.js';
+import { PRESETS } from '../presets.js';
+
+const ANIMATIONS: AnimationStyle[] = ['pop', 'slide', 'fade', 'bounce', 'typewriter', 'wave', 'cinematic', 'highlight'];
+const POSITIONS: PositionPreset[] = [
+  'auto', 'top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right',
+];
+
+const num = (min: number, max: number) => (v: string) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw new InvalidArgumentError(`expected a number from ${min} to ${max}`);
+  return n;
+};
+const hex = (v: string) => {
+  if (!/^#?[0-9a-f]{6}$/i.test(v)) throw new InvalidArgumentError('expected a hex colour like #F5C542');
+  return v.startsWith('#') ? v : `#${v}`;
+};
+const collect = (v: string, prev: string[]) => [...prev, v];
+/** --fix: checked as it is read so a typo fails before any slow work. */
+const collectFix = (v: string, prev: string[]) => {
+  try {
+    parseFix(v);
+  } catch (e) {
+    throw new InvalidArgumentError(e instanceof Error ? e.message : String(e));
+  }
+  return [...prev, v];
+};
+const VOCAB_HELP = 'names and jargon to help whisper spell them, e.g. "Acme, SaaS, Lomé" (re-transcribes once, then cached)';
+const FIX_HELP =
+  'replace words, keeping their timing: "wrong=right" (repeatable); case and punctuation do not matter, ' +
+  'the word count may change, "wrong=" deletes; a fix that matches nothing is an error';
+
+function parseSafeArea(v: string): SafeArea {
+  if (v === 'social') return SOCIAL_SAFE_AREA;
+  if (v === 'none') return { top: 0, right: 0, bottom: 0, left: 0 };
+  const n = v.split(',').map(Number);
+  if (n.length !== 4 || n.some((x) => !(x >= 0 && x < 0.5))) {
+    throw new Error('--safe-area must be social, none, or four fractions top,right,bottom,left (each 0–0.5)');
+  }
+  return { top: n[0]!, right: n[1]!, bottom: n[2]!, left: n[3]! };
+}
+
+/** "anthropic:claude-haiku-5-5" or "openai:gpt-4.1-mini" → LlmConfig (key from the environment, never a flag). */
+function parseLlm(spec: string): LlmConfig {
+  const [provider, ...rest] = spec.split(':');
+  const model = rest.join(':');
+  if ((provider !== 'anthropic' && provider !== 'openai') || !model) {
+    throw new InvalidArgumentError('expected anthropic:<model> or openai:<model>');
+  }
+  const apiKey = provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
+  const baseUrl = provider === 'openai' ? process.env.OPENAI_BASE_URL : process.env.ANTHROPIC_BASE_URL;
+  if (!apiKey && !(provider === 'openai' && baseUrl)) {
+    throw new InvalidArgumentError(`set ${provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'} (or OPENAI_BASE_URL for a local server)`);
+  }
+  return { provider, model, apiKey: apiKey ?? 'local', baseUrl };
+}
+
+/** A single-line progress bar on stderr that never spams logs when stderr is not a TTY. */
+function makeProgress(quiet: boolean) {
+  let last = '';
+  const tty = process.stderr.isTTY;
+  return {
+    log(stage: string, detail?: string) {
+      if (quiet) return;
+      if (tty && last) process.stderr.write('\r\x1b[2K');
+      last = '';
+      process.stderr.write(`• ${stage}${detail ? `  ${detail}` : ''}\n`);
+    },
+    progress(stage: string, pct: number) {
+      if (quiet || !tty) return;
+      const p = Math.max(0, Math.min(100, Math.round(pct * (pct <= 1 ? 100 : 1))));
+      const width = 24;
+      const filled = Math.round((p / 100) * width);
+      last = `  ${stage.padEnd(10)} ${'█'.repeat(filled)}${'░'.repeat(width - filled)} ${String(p).padStart(3)}%`;
+      process.stderr.write(`\r\x1b[2K${last}`);
+    },
+    done() {
+      if (tty && last) process.stderr.write('\r\x1b[2K');
+    },
+  };
+}
+
+const program = new Command();
+program
+  .name('cinecap')
+  .description('Cinematic captions for talking-head video: word-timed, emphasis-aware, placed around the face.')
+  .version('0.1.0');
+
+program
+  .command('caption', { isDefault: true })
+  .description('caption a video (default command)')
+  .argument('<input>', 'video file')
+  .option('-o, --output <file>', 'output video (default: <input>.captioned.mp4, or .captions.mov with --overlay)')
+  .option('--overlay', 'write a transparent captions-only overlay (.mov ProRes 4444 or .webm) instead of burning in')
+  .option('--no-video', 'skip rendering video (use with --timeline / --srt / --vtt / --preview)')
+  .addOption(new Option('-p, --preset <name>', 'look preset (default: stack for tall video, headline for wide)').choices(Object.keys(PRESETS)))
+  .addOption(new Option('-a, --animation <style>', 'word animation').choices(ANIMATIONS))
+  .addOption(new Option('--position <where>', 'caption placement').choices(POSITIONS))
+  .option('--font1 <family>', 'font for most words')
+  .option('--font2 <family>', 'font for key words')
+  .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
+  .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
+  .option('--no-accent', 'do not colour key words with the scene accent')
+  .option('--uppercase', 'upper-case all words')
+  .option('--ghost', 'show upcoming words dim before they are spoken')
+  .addOption(new Option('--align <how>', 'line alignment').choices(['auto', 'center', 'left', 'right']))
+  .option('--uniform', 'same size for every word')
+  .option('--single-line', 'keep each caption on one line')
+  .option('--scale <n>', 'text size multiplier', num(0.3, 3))
+  .option('--bg [hex]', 'box behind each caption (default black)')
+  .option('--bg-opacity <n>', 'box opacity', num(0.1, 1))
+  .option('--stroke [hex]', 'outline around letters (default black)')
+  .option('--stroke-width <px>', 'outline width', num(0, 8))
+  .option('--no-shadow', 'remove the soft drop shadow')
+  .option('--depth <mode>', 'text behind the speaker: off, auto (big key words) or always')
+  .option('--no-director', 'same key-word treatment on every caption (no per-caption variety)')
+  .option('--seed <n>', 'pick a different take of the per-caption variety', num(0, 1e9))
+  .option('--safe-area <area>', 'keep captions out of app UI: social (default for 9:16), none, or top,right,bottom,left fractions')
+  .option('--min-words <n>', 'fewest words per caption', num(1, 8))
+  .option('--max-words <n>', 'most words per caption', num(1, 8))
+  .option('-t, --transcript <file>', 'use an existing transcript (.srt, .vtt, WhisperX/Scribe/cinecap .json) instead of transcribing')
+  .option('-m, --model <name>', 'whisper.cpp model: base, small, medium, large-v3-turbo, or a .bin path', 'small')
+  .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
+  .option('--vocab <words>', VOCAB_HELP)
+  .option('--fix <wrong=right>', FIX_HELP, collectFix, [] as string[])
+  .option('--llm <provider:model>', 'pick key words with an LLM, e.g. anthropic:claude-haiku-5-5 (key from env)', parseLlm)
+  .option('--timeline <file>', 'also save the editable timeline JSON')
+  .option('--srt <file>', 'also save an SRT sidecar')
+  .option('--vtt <file>', 'also save a WebVTT sidecar with word timings')
+  .option('--preview <dir>', 'also write an HTML preview player')
+  .option('--from <s>', 'start time in seconds', num(0, 1e6))
+  .option('--to <s>', 'end time in seconds', num(0, 1e6))
+  .option('--crf <n>', 'H.264 quality (lower = better)', num(0, 51))
+  .option('-q, --quiet', 'no progress output')
+  .action(async (input: string, o: Record<string, any>) => {
+    if (!existsSync(input)) throw new InvalidArgumentError(`file not found: ${input}`);
+    const style: Partial<StyleOptions> = {};
+    if (o.animation) style.animation = o.animation;
+    if (o.position) style.position = o.position;
+    if (o.font1) style.font1 = o.font1;
+    if (o.font2) style.font2 = o.font2;
+    if (o.color) style.colorOverride = o.color;
+    if (o.accent === false) style.accentKeyWords = false;
+    if (o.ghost) style.upcoming = 'ghost';
+    if (o.align) style.lineAlign = o.align;
+    if (o.uppercase) style.uppercase = true;
+    if (o.uniform) style.uniformSize = true;
+    if (o.singleLine) style.singleLine = true;
+    if (o.scale) style.scale = o.scale;
+    if (o.bg !== undefined) {
+      style.textBg = {
+        enabled: true,
+        color: typeof o.bg === 'string' ? hex(o.bg) : '#000000',
+        opacity: o.bgOpacity ?? 0.6,
+        radius: 10,
+      };
+    }
+    if (o.stroke !== undefined || o.strokeWidth !== undefined) {
+      style.stroke = {
+        enabled: true,
+        color: typeof o.stroke === 'string' ? hex(o.stroke) : '#000000',
+        width: o.strokeWidth ?? 2,
+      };
+    }
+    if (o.depth) {
+      if (!['off', 'auto', 'always'].includes(o.depth)) throw new Error(`--depth must be off, auto or always`);
+      style.depth = o.depth;
+    }
+    if (o.director === false) style.director = 'off';
+    if (o.seed !== undefined) style.seed = o.seed;
+    if (o.safeArea) style.safeArea = parseSafeArea(o.safeArea);
+    if (o.shadow === false) style.shadow = { enabled: false, color: '#000000', blur: 0, opacity: 0 };
+
+    const mode: 'burn' | 'overlay' = o.overlay ? 'overlay' : 'burn';
+    const ui = makeProgress(Boolean(o.quiet));
+    const started = Date.now();
+    const result = await captionVideo({
+      input,
+      preset: o.preset,
+      output: o.video === false ? undefined : (o.output ?? defaultOutput(input, mode)),
+      mode,
+      transcript: o.transcript,
+      model: o.model,
+      language: o.language,
+      vocab: o.vocab,
+      fixes: o.fix,
+      style,
+      grouping: {
+        ...(o.minWords !== undefined && { minWords: o.minWords }),
+        ...(o.maxWords !== undefined && { maxWords: o.maxWords }),
+      },
+      llm: o.llm,
+      fonts: o.fontFile,
+      timelineOut: o.timeline,
+      srtOut: o.srt,
+      vttOut: o.vtt,
+      previewDir: o.preview,
+      fromMs: o.from !== undefined ? o.from * 1000 : undefined,
+      toMs: o.to !== undefined ? o.to * 1000 : undefined,
+      crf: o.crf,
+      log: ui.log,
+      progress: ui.progress,
+    });
+    ui.done();
+    const secs = ((Date.now() - started) / 1000).toFixed(1);
+    if (!o.quiet) {
+      process.stderr.write(`✓ ${result.groups.length} captions in ${secs}s${result.output ? ` → ${result.output}` : ''}\n`);
+      if (result.previewHtml) process.stderr.write(`  preview: ${result.previewHtml}\n`);
+    }
+  });
+
+program
+  .command('transcribe')
+  .description('transcribe a video to cinecap transcript JSON (word timings) and print its text; fix it, then caption with -t')
+  .argument('<input>', 'video (or audio) file')
+  .option('-o, --output <file>', 'transcript JSON to write (default: <input>.transcript.json)')
+  .option('-m, --model <name>', 'whisper.cpp model: base, small, medium, large-v3-turbo, or a .bin path', 'small')
+  .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
+  .option('--vocab <words>', VOCAB_HELP)
+  .option('--fix <wrong=right>', FIX_HELP, collectFix, [] as string[])
+  .option('-q, --quiet', 'no progress output')
+  .addHelpText(
+    'after',
+    `
+The JSON has one word per line: edit a word's text and it keeps its time; add {"text": "…"}
+with no times and it is placed between its neighbours. Then: cinecap <input> -t <file.json>`,
+  )
+  .action(async (input: string, o: Record<string, any>) => {
+    if (!existsSync(input)) throw new InvalidArgumentError(`file not found: ${input}`);
+    const ui = makeProgress(Boolean(o.quiet));
+    const { transcript } = await getTranscript({
+      input,
+      model: o.model,
+      language: o.language,
+      vocab: o.vocab,
+      fixes: o.fix,
+      log: ui.log,
+      progress: ui.progress,
+    });
+    ui.done();
+    const p = parse(resolve(input));
+    const output = resolve(o.output ?? join(p.dir, `${p.name}.transcript.json`));
+    await mkdir(dirname(output), { recursive: true });
+    await writeFile(output, formatTranscriptJson(transcript));
+    process.stdout.write(`${transcriptText(transcript.words)}\n`);
+    if (!o.quiet) process.stderr.write(`✓ ${transcript.words.length} words, language ${transcript.language} → ${output}\n`);
+  });
+
+program
+  .command('render')
+  .description('render a saved (and possibly hand-edited) timeline JSON')
+  .argument('<timeline>', 'timeline JSON from --timeline')
+  .requiredOption('-o, --output <file>', 'output video')
+  .option('--overlay', 'transparent overlay instead of burn-in')
+  .option('--font-file <path>', 'extra font file or folder (repeatable)', collect, [] as string[])
+  .option('--crf <n>', 'H.264 quality', num(0, 51))
+  .action(async (timeline: string, o: Record<string, any>) => {
+    const ui = makeProgress(false);
+    await renderTimelineFile(timeline, {
+      output: o.output,
+      mode: o.overlay ? 'overlay' : 'burn',
+      fonts: o.fontFile,
+      crf: o.crf,
+      progress: (p) => ui.progress('render', p),
+    });
+    ui.done();
+    process.stderr.write(`✓ ${o.output}\n`);
+  });
+
+program
+  .command('fonts')
+  .description('list available font families')
+  .option('--font-file <path>', 'extra font file or folder (repeatable)', collect, [] as string[])
+  .action((o: Record<string, any>) => {
+    for (const f of registerFonts(o.fontFile)) process.stdout.write(`${f}\n`);
+  });
+
+program
+  .command('presets')
+  .description('list look presets')
+  .action(() => {
+    for (const [name, p] of Object.entries(PRESETS)) process.stdout.write(`${name.padEnd(12)} ${p.description}\n`);
+  });
+
+program.parseAsync().catch((err: unknown) => {
+  process.stderr.write(`\n✗ ${err instanceof Error ? err.message : String(err)}\n`);
+  process.exit(1);
+});

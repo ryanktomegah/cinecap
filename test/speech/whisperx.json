@@ -1,0 +1,15 @@
+{
+  "language": "en",
+  "segments": [
+    {
+      "start": 0.5, "end": 2.4, "text": " It costs 15 dollars.",
+      "words": [
+        { "word": "It", "start": 0.5, "end": 0.62, "score": 0.91 },
+        { "word": "costs", "start": 0.7, "end": 1.1, "score": 0.88 },
+        { "word": "15" },
+        { "word": "dollars.", "start": 1.8, "end": 2.4, "score": 0.95 }
+      ]
+    },
+    { "start": 3.0, "end": 4.0, "text": " No words here" }
+  ]
+}
