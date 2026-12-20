@@ -72,11 +72,14 @@ describe('depth candidates (style.depth)', () => {
     }
   });
 
-  it("'auto' marks key words at ≥ 1.6× base only", () => {
+  it("'auto' marks key words at ≥ 1.45× base only", () => {
     const big = lay(spec, scene(1920, 1080), SIDE_REGION, { depth: 'auto' });
     expect(big.words.map((w) => w.depth ?? '-')).toEqual(['-', '-', 'behind']);
-    // A key word at 1.5× base stays in front (small words never go behind).
-    const small = lay(spec, scene(1920, 1080), SIDE_REGION, { depth: 'auto', typeScale: tscale([1, 500], [1.5, 800]) });
+    // The default key (1.5×) qualifies, so every look's display key can go behind.
+    const def = lay(spec, scene(1920, 1080), SIDE_REGION, { depth: 'auto', typeScale: tscale([1, 500], [1.5, 800]) });
+    expect(def.words.map((w) => w.depth ?? '-')).toEqual(['-', '-', 'behind']);
+    // A key barely bigger than the rest stays in front (small words never go behind).
+    const small = lay(spec, scene(1920, 1080), SIDE_REGION, { depth: 'auto', typeScale: tscale([1, 500], [1.3, 800]) });
     expect(small.words.every((w) => w.depth === undefined)).toBe(true);
   });
 

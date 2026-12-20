@@ -307,7 +307,8 @@ function drawDepthGroup(
     startLayer(L, m, dr);
     L.save();
     prepare(L);
-    drawGroup(L, style, g, opaque, tMs, unit, accent, 1, (i) => idx.has(i), false, halo);
+    // backdrop on: a highlight pill under a word that goes behind goes behind with it.
+    drawGroup(L, style, g, opaque, tMs, unit, accent, 1, (i) => idx.has(i), true, halo);
     L.restore();
     L.save();
     L.setTransform(1, 0, 0, 1, 0, 0);
@@ -392,7 +393,8 @@ function drawGroup(
       if (st && st.visible && st.highlight > 0) litIndex = i;
     }
   }
-  const pill = litIndex >= 0 ? drawPill(c, g, states, litIndex, accent) : null;
+  // The pill belongs to its lit word's layer: behind the speaker with it, or in front with it.
+  const pill = litIndex >= 0 && (!only || only(litIndex)) ? drawPill(c, g, states, litIndex, accent) : null;
 
   for (let i = 0; i < g.words.length; i++) {
     const w = g.words[i];
@@ -494,8 +496,13 @@ function drawPill(c: Ctx2D, g: LaidOutGroup, states: WordFrameState[], i: number
   const st = states[i];
   if (!w || !st) return null;
   const h = st.highlight;
-  // Vertical pad clears the i/j tittle (it poked out above a white key-word pill).
-  const pad = (word: LaidOutWord) => wordRect(word, 0.14 * word.fontSizePx, 0.08 * word.fontSizePx);
+  // Extra room on top only: clears the i/j tittle (it poked out above a white key-word pill)
+  // without reaching into the line below.
+  const pad = (word: LaidOutWord) => {
+    const r = wordRect(word, 0.14 * word.fontSizePx, 0.03 * word.fontSizePx);
+    const up = 0.05 * word.fontSizePx;
+    return { ...r, y: r.y - up, h: r.h + up };
+  };
   const cur = pad(w);
   const curDark = isAccentWord(w, accent) ? 1 : 0;
   // Glide from the previous pill-eligible word when it sits on the same line.

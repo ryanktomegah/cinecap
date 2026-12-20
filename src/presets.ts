@@ -87,6 +87,7 @@ export const PRESETS: Record<string, Preset> = {
       font2: 'Instrument Serif',
       typeScale: { minor: { size: 1, weight: 600 }, normal: { size: 1, weight: 600 }, key: { size: 1.6, weight: 400 } },
       keyDecoration: 'box',
+      depth: 'auto',
       upcoming: 'ghost',
       // Coming words barely there (3 %), fully lit when spoken: no shadow work to keep them legible.
       ghostOpacity: 0.03,
@@ -141,6 +142,9 @@ export const PRESETS: Record<string, Preset> = {
       lineAlign: 'center',
       animation: 'float',
       director: 'on',
+      // Its key word is not bigger than the rest, so 'auto' would never fire: any word may tuck
+      // (the tuck still caps how much ink goes behind the speaker).
+      depth: 'always',
     },
     portrait: { baseSize: 0.062 },
     landscape: { baseSize: 0.033 },
@@ -153,11 +157,11 @@ export const PRESETS: Record<string, Preset> = {
   },
   documentary: {
     description: 'Montserrat, mixed sizes, words pop in as spoken, accent colour from the footage.',
-    style: { font1: 'Montserrat', font2: null, animation: 'pop', minText: 0.06 },
+    style: { font1: 'Montserrat', font2: null, animation: 'pop', minText: 0.06, depth: 'auto' },
   },
   film: {
     description: 'Serif italic key words that settle in from a soft blur, like a film title.',
-    style: { font1: 'Montserrat', font2: 'Playfair Display', animation: 'cinematic', minText: 0.06 },
+    style: { font1: 'Montserrat', font2: 'Playfair Display', animation: 'cinematic', minText: 0.06, depth: 'auto' },
   },
   punch: {
     description: 'Condensed capitals; loud short-form energy.',
@@ -167,11 +171,12 @@ export const PRESETS: Record<string, Preset> = {
       uppercase: true,
       animation: 'pop',
       minText: 0.06,
+      depth: 'auto',
     },
   },
   karaoke: {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',
-    style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06 },
+    style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06, depth: 'auto', lineHeight: 1.3 },
   },
 };
 

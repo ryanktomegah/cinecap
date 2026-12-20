@@ -147,7 +147,8 @@ export function silhouette(face: PxBox): { cx: number; headTop: number; halfWidt
 /** Which words may be drawn behind the speaker (the renderer still guards each frame). */
 export function depthCandidate(style: Pick<StyleOptions, 'depth'>, tier: LaidOutWord['tier'], relSize: number): boolean {
   if (style.depth === 'always') return true;
-  if (style.depth === 'auto') return tier === 'key' && relSize >= 1.6 - 1e-9;
+  // 1.45: every look's display key qualifies (default key 1.5); ordinary words (1.0) never do.
+  if (style.depth === 'auto') return tier === 'key' && relSize >= 1.45 - 1e-9;
   return false;
 }
 

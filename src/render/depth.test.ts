@@ -110,13 +110,14 @@ describe('planDepth', () => {
     expect(plan.words[depthKey(last, last.words[0]!)]!.decision).toBe('behind');
   });
 
-  it('style.depth off, text backgrounds and highlight keep words in front', () => {
+  it('style.depth off and text backgrounds keep words in front; a highlight pill goes along', () => {
     const tl = behindTimeline();
     const m = () => mockMatte({ videoWidth: W, videoHeight: H, x: () => -W });
     const cc = { createCanvas: (w: number, h: number) => createCanvas(w, h) };
     expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, depth: 'off' } }, m(), cc).words)).toHaveLength(0);
     expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, textBg: { ...tl.style.textBg, enabled: true } } }, m(), cc).words)).toHaveLength(0);
-    expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, animation: 'highlight' } }, m(), cc).words)).toHaveLength(0);
+    // Karaoke: the pill is drawn on its word's layer, so the word may go behind with it.
+    expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, animation: 'highlight' } }, m(), cc).words).length).toBeGreaterThan(0);
   });
 });
 

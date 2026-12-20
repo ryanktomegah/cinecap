@@ -66,10 +66,9 @@ export function depthStrength(plan: DepthPlan | undefined, g: LaidOutGroup, w: L
 export function depthBlocked(style: StyleOptions, w: LaidOutWord): string | null {
   if (w.depth !== 'behind') return 'layout keeps it in front';
   if (style.depth === 'off') return "style.depth is 'off'";
-  // A background box or highlight pill in front of a word that sits behind the speaker reads as
-  // broken layering: those looks stay in front.
+  // A background box in front of a word that sits behind the speaker reads as broken layering:
+  // that look stays in front. (A highlight pill is drawn on its word's layer, so it goes along.)
   if (style.textBg.enabled) return 'text background';
-  if (style.animation === 'highlight') return 'highlight pill';
   return null;
 }
 

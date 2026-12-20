@@ -1041,7 +1041,11 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
 function motionRect(word: LaidOutWord, ink: WordInk, style: StyleOptions) {
   const rect = clearRect(word, ink);
   const scalePad = ['slam', 'pop', 'bounce', 'cinematic'].includes(style.animation) ? 0.07 : 0;
-  const dx = scalePad * (rect.r - rect.l) + (style.animation === 'cinematic' ? 0.18 * word.fontSizePx * Array.from(word.text).length : 0);
+  // Cinematic tracking (CINE.trackingEm = 0.18 em per gap) is centred on the word: each side
+  // grows by half of it, 0.09 em × (glyphs − 1). It used to reserve 0.18 em × glyphs per side,
+  // twice the real motion, which made the face check fail and drop whole captions.
+  const glyphs = Array.from(word.text).length;
+  const dx = scalePad * (rect.r - rect.l) + (style.animation === 'cinematic' ? 0.09 * word.fontSizePx * Math.max(0, glyphs - 1) : 0);
   const dy = scalePad * (rect.b - rect.t) + (['slide', 'bounce', 'float'].includes(style.animation) ? 0.42 * word.fontSizePx : 0);
   return { l: rect.l - dx, r: rect.r + dx, t: rect.t - dy - 0.08 * word.fontSizePx, b: rect.b + dy };
 }
@@ -1147,7 +1151,7 @@ function tuckedBox(b: Box, words: LaidOutWord[]): Box {
 /** Depth on, and a look whose words can go behind (render keeps text-background and highlight
  *  looks in front, src/render/depth.ts depthBlocked): only then is a tuck worth moving words. */
 function tucks(s: StyleOptions): boolean {
-  return (s.depth === 'auto' || s.depth === 'always') && !s.textBg.enabled && s.animation !== 'highlight';
+  return (s.depth === 'auto' || s.depth === 'always') && !s.textBg.enabled;
 }
 
 /** Same shot for the shared slide: both tuck, same region, same speaker (centre within 5 %). */
