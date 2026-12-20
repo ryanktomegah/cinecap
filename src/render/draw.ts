@@ -182,18 +182,9 @@ export function drawFrame(ctx: unknown, timeline: Timeline, tMs: number, opts: D
   c.save();
   prepare(c);
   for (const { g, style } of groups) {
-    // The readability halo applies in every look (spoken words over a bright window need it too);
-    // the planned dim opacity only where words wait dim.
-    const gpAll = opts.ghost ? opts.ghost.groups[String(g.id)] : undefined;
-    const gp = gpAll && style.upcoming === 'ghost' && style.animation !== 'highlight' ? gpAll : undefined;
+    const gp = opts.ghost && style.upcoming === 'ghost' && style.animation !== 'highlight' ? opts.ghost.groups[String(g.id)] : undefined;
     const states = g.words.map((w) => wordState(ghostStyle(style, gp, w), w, g, tMs));
-    // Without dim words only the spoken-word floor applies (a dim-only halo would be meaningless).
-    const halo = gpAll
-      ? g.words.map((w) => {
-          const p = gpAll.words[String(w.index)];
-          return p && (gp || p.litBefore !== undefined) ? p.halo : 0;
-        })
-      : undefined;
+    const halo = gp ? g.words.map((w) => gp.words[String(w.index)]?.halo ?? 0) : undefined;
     const xf = exitFactor(g, tMs);
     if (opts.depth && c.getTransform) {
       // Overrides (preview) may switch a group to a look that keeps words in front.
