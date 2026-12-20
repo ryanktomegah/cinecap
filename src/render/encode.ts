@@ -403,6 +403,9 @@ export function ffmpegArgs(
     ...raw,
     '-filter_complex', graph,
     '-map', '[v]', ...audio, ...dur,
+    // Phone footage can be variable-rate. Preserve the source filter timestamps instead of
+    // inferring a constant output rate from its nominal frame rate and dropping source frames.
+    '-fps_mode', 'vfr', '-enc_time_base', 'filter',
     '-c:v', 'libx264', '-preset', o.preset, '-crf', String(o.crf), '-pix_fmt', 'yuv420p',
     '-colorspace', m, '-color_primaries', m === 'bt709' ? 'bt709' : 'smpte170m',
     '-color_trc', m === 'bt709' ? 'bt709' : 'smpte170m', '-color_range', 'tv',

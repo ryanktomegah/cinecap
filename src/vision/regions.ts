@@ -1,5 +1,6 @@
 // OWNER: Vision team. Caption placement: one Region per CaptionGroup.
-import type { Box, CaptionGroup, Face, PositionPreset, Region, SafeArea, SceneAnalysis } from '../core/types.js';
+import { PORTRAIT_BODY_BOTTOM, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SafeArea, type SceneAnalysis } from '../core/types.js';
+export { PORTRAIT_BODY_BOTTOM } from '../core/types.js';
 
 // ───────────────────────────── Safe areas & presets ─────────────────────────────
 
@@ -191,9 +192,11 @@ export interface AutoOptions {
   otherPresence?: number;
   /** Bands captions must stay out of (StyleOptions.safeArea); unset = the placement's own margins. */
   safeArea?: SafeArea;
+  /** In a portrait social layout, allow a lower chest band when the primary region is too small. */
+  bodyFallback?: boolean;
 }
 
-type AutoParams = Required<Omit<AutoOptions, 'safeArea'>>;
+type AutoParams = Required<Omit<AutoOptions, 'safeArea' | 'bodyFallback'>>;
 
 const AUTO_DEFAULTS: AutoParams = {
   moveThreshold: 0.12,
@@ -494,6 +497,26 @@ export function chooseRegions(
   });
 }
 
+/** When the primary social area is crowded, the lower chest may still be usable. The same
+ * side margins are kept and the bottom controls retain 18% of the frame. */
+interface CaptionPlacement {
+  group: CaptionGroup;
+  region: Region;
+  sourceIndex: number;
+  faces: Box[];
+  bodyRegion?: Region;
+}
+
+function portraitBodyRegion(seg: Segment, faces: Box[], safe: Safe): Region | undefined {
+  if (!seg.speakerExtent) return undefined;
+  const top = Math.max(safe.t, seg.speakerExtent.y + seg.speakerExtent.h + 0.025);
+  // A little inset inside the fallback area leaves room for entrance animation and underlines.
+  const bottom = PORTRAIT_BODY_BOTTOM - 0.012;
+  if (bottom - top < 0.075) return undefined;
+  const body = region(safe.l + 0.012, top, safe.r - safe.l - 0.024, bottom - top, 'center', 'top');
+  return avoidBoxes(body, [...faces, ...(seg.text ?? []), ...(seg.glyphs ?? [])], 0.40, 0.075) ?? undefined;
+}
+
 /** A spoken caption may occupy more than one shot, but every visual layout belongs to one
  * placement segment. Preserve the original words and animation timing across these slices. */
 export function planCaptionPlacement(
@@ -501,7 +524,7 @@ export function planCaptionPlacement(
   scene: SceneAnalysis,
   preset: PositionPreset,
   options: AutoOptions = {},
-): Array<{ group: CaptionGroup; region: Region; sourceIndex: number; faces: Box[] }> {
+): CaptionPlacement[] {
   const portrait = isPortrait(scene);
   if (preset !== 'auto') {
     const region = presetRegion(preset, portrait, options.safeArea);
@@ -509,7 +532,7 @@ export function planCaptionPlacement(
   }
   const plan = planAuto(scene, options);
   let nextId = groups.reduce((max, group) => Math.max(max, group.id), -1) + 1;
-  const slices: Array<{ group: CaptionGroup; region: Region; sourceIndex: number; faces: Box[] }> = [];
+  const slices: CaptionPlacement[] = [];
   groups.forEach((group, sourceIndex) => {
     const segments = plan.filter((seg) => seg.startMs < group.endMs && seg.endMs > group.startMs);
     segments.forEach((seg, index) => {
@@ -535,7 +558,8 @@ export function planCaptionPlacement(
       const wholeFrame = region(safe.l, safe.t, safe.r - safe.l, safe.b - safe.t, 'center', 'middle');
       const finalRegion = avoidBoxes(fallback, faces, 0.08, 0.06) ??
         avoidBoxes(wholeFrame, [...faces, ...(seg.text ?? [])], 0.08, 0.06) ?? fallback;
-      slices.push({ group: slice, sourceIndex, region: finalRegion, faces });
+      const bodyRegion = portrait && options.bodyFallback ? portraitBodyRegion(seg, faces, safe) : undefined;
+      slices.push({ group: slice, sourceIndex, region: finalRegion, faces, ...(bodyRegion ? { bodyRegion } : {}) });
     });
   });
   return slices;

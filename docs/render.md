@@ -611,3 +611,7 @@ rebuilt from reel measurements and ink metrics, as described under Key decoratio
 a local side-by-side of reel crops and our frames (observation only, not committed).
 
 The box touching the line above is a layout spacing issue (contract request 7).
+
+### Variable-rate source footage
+
+Burned captions preserve the source video filter timestamps using VFR output mode and the filter time base. This keeps native phone-video frames rather than converting to the nominal `r_frame_rate`, which may differ from the actual average rate. Caption animation continues to use the timeline sampling rate.

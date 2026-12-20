@@ -199,7 +199,11 @@ align/vAlign follow the preset name.
      chin). It is sized for the editorial looks: base text up to 0.086 × width, and a 3× key line
      takes about 0.15 of a 9:16 frame. If that is
      < 0.14 tall, go above the head (vAlign `bottom`, ≥ 0.08). Then try lower-middle
-     (0.56–0.80), then whichever tight gap is bigger.
+     (0.56–0.80), then whichever tight gap is bigger. The caption pipeline tests actual font
+     sizes: if a nominal region produces unreadable type, it first compacts the hierarchy. In
+     the default portrait layout it may then use a broader chest region below the detected chin,
+     preserving the side margins and reserving at least 18% of the bottom. The visual slice is
+     marked `placement: "body"`; an explicitly supplied safe area stays strict.
    * **Landscape:** beside the face on the side with more free width (≥ 0.25 wide), calibrated
      against the reference reel (see `reference-calibration.md`).
      * The gap from the face box is clamp(0.4 × face width, 0.04, 0.08). Lines are flush toward

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOCIAL_SAFE_AREA, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SceneAnalysis } from '../core/types.js';
-import { avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, planAuto, planCaptionPlacement, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
+import { avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, planAuto, planCaptionPlacement, PORTRAIT_BODY_BOTTOM, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
 
 const PORTRAIT = { w: 1080, h: 1920 };
 const LANDSCAPE = { w: 1920, h: 1080 };
@@ -342,5 +342,27 @@ describe('caption placement across a cut', () => {
     expect(slices[1]!.region.align).toBe('right');
     expect(intersects(slices[0]!.region, left)).toBe(false);
     expect(intersects(slices[1]!.region, right)).toBe(false);
+  });
+});
+
+
+describe('portrait chest fallback', () => {
+  it('offers a broad region below the chin without entering the right rail or bottom controls', () => {
+    const speaker = face(0.14, 0.13, 0.72, 0.47);
+    const sc = scene(PORTRAIT, 2000, () => [speaker]);
+    const [placement] = planCaptionPlacement(groups(2000, 2000), sc, 'auto', { safeArea: SOCIAL_SAFE_AREA, bodyFallback: true });
+    const body = placement!.bodyRegion!;
+    expect(body.y).toBeGreaterThan(speaker.y + speaker.h);
+    expect(intersects(body, speaker)).toBe(false);
+    expect(body.w).toBeGreaterThan(0.6);
+    expect(body.x + body.w).toBeLessThanOrEqual(1 - SOCIAL_SAFE_AREA.right);
+    expect(body.y + body.h).toBeLessThanOrEqual(PORTRAIT_BODY_BOTTOM);
+    expect(planCaptionPlacement(groups(2000, 2000), sc, 'auto', { safeArea: SOCIAL_SAFE_AREA })[0]!.bodyRegion).toBeUndefined();
+  });
+
+  it('does not offer the chest band when another face occupies it', () => {
+    const sc = scene(PORTRAIT, 2000, () => [face(0.14, 0.13, 0.72, 0.47), face(0.08, 0.59, 0.84, 0.23)]);
+    const [placement] = planCaptionPlacement(groups(2000, 2000), sc, 'auto', { safeArea: SOCIAL_SAFE_AREA, bodyFallback: true });
+    expect(placement!.bodyRegion).toBeUndefined();
   });
 });

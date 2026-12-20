@@ -241,13 +241,19 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   });
   log('groups', `${groups.length} captions (emphasis: ${emphasis.name}${directed ? `, director: ${treatmentSummary(groups)}` : ''})`);
 
-  const placements = planCaptionPlacement(groups, scene, style.position, { safeArea: style.safeArea });
+  const placements = planCaptionPlacement(groups, scene, style.position, {
+    safeArea: style.safeArea,
+    // An explicitly set safe area is a hard user constraint. The portrait default can use the
+    // lower chest when a strict social region would make the captions unreadable.
+    bodyFallback: portrait && job.style?.safeArea === undefined,
+  });
   const visualGroups = placements.map((p) => p.group);
   const regions = placements.map((p) => p.region);
   const layoutOpts = {
     language: transcript.language,
     groupStyles: placements.map((p) => groupStyles[p.sourceIndex]),
     protectedFaces: placements.map((p) => p.faces),
+    bodyRegions: placements.map((p) => p.bodyRegion),
     adaptiveScale: style.position === 'auto' && job.style?.scale === undefined,
     selectiveDepth: true,
   };
@@ -277,6 +283,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     timeline.mattes = ref;
   }
 
+  const bodyCount = timeline.groups.filter((g) => g.placement === 'body').length;
+  if (bodyCount) log('placement', `${bodyCount} portrait slices use the lower chest band (18% bottom margin retained)`);
   const omitted = timeline.groups.filter((g) => !g.words.length).length;
   if (omitted) log('placement', `${omitted} visual slices have no face-clear space; their words are kept in the subtitles`);
 

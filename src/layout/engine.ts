@@ -1,17 +1,18 @@
 // OWNER: Typography team. The layout engine: type scale, line-break search, fit-to-region and
 // pixel placement. Pure apart from font measurement (cached, deterministic).
-import type {
-  Box,
-  CaptionGroup,
-  LaidOutGroup,
-  LaidOutWord,
-  MatteSource,
-  Region,
-  SceneAnalysis,
-  StyleOptions,
-  Tier,
-  Timeline,
-  VideoInfo,
+import {
+  PORTRAIT_BODY_BOTTOM,
+  type Box,
+  type CaptionGroup,
+  type LaidOutGroup,
+  type LaidOutWord,
+  type MatteSource,
+  type Region,
+  type SceneAnalysis,
+  type StyleOptions,
+  type Tier,
+  type Timeline,
+  type VideoInfo,
 } from '../core/types.js';
 import { hasItalic, registerFonts, resolveFace, resolveFamily, type ResolvedFace } from './fonts.js';
 import { faceMetrics, measureEm } from './measure.js';
@@ -110,6 +111,8 @@ export interface LayoutOptions {
   maxLines?: number;
   /** Detected faces in each visual slice, used for final placement safety. */
   protectedFaces?: Box[][];
+  /** Optional lower chest regions for crowded portrait shots. */
+  bodyRegions?: Array<Region | undefined>;
   /** Use the available region to modestly increase the base size in roomy shots. */
   adaptiveScale?: boolean;
   /** Only compute automatic depth for layouts with a plausible deliberate tuck. */
@@ -778,8 +781,10 @@ export interface GroupLayoutInput {
    *  after a shared slide put the key there and the tuck could not verify it). */
   noFaceBand?: boolean;
   protectedFaces?: Box[];
-  /** A second pass in the inset region has already been attempted. */
-  clearanceRetry?: boolean;
+  /** Hard bounds for automatic placement and its animation, in normalised coordinates. */
+  safeBounds?: Box;
+  /** Number of inset retries already attempted. */
+  clearanceRetries?: number;
 }
 
 function validFamily(name: string, what: string): string {
@@ -975,7 +980,7 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   });
   let bbox: Box = { x: round(bx), y: round(by), w: round(blockW), h: round(blockH) };
   let t: TuckResult | null = null;
-  const needsSafety = options.selectiveDepth || (input.protectedFaces?.length ?? 0) > 0;
+  const needsSafety = options.selectiveDepth || !!input.safeBounds || (input.protectedFaces?.length ?? 0) > 0;
   const originalWords = needsSafety ? words.map((word) => ({ ...word })) : [];
   const originalBox = bbox;
   if (input.speaker) {
@@ -988,46 +993,79 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
     t = { ...t, dy: round(t.dy + slid) };
     if (t.dx !== 0 || t.dy !== 0) bbox = tuckedBox({ ...bbox, y: round(bbox.y + t.dy) }, words);
   }
-  const faceHit = intersectsFaces(words, ink, input.protectedFaces ?? [], video, style);
+  const faces = input.protectedFaces ?? [];
+  const faceHit = intersectsFaces(words, ink, faces, video, style);
+  const uiHit = boundsOverflow(words, ink, input.safeBounds, video, style).some((v) => v > 0);
   // Automatic depth is an editorial effect, so reserve expensive mattes for a plausible tuck.
   // The matte pass may refine an existing opportunity, but a clear word needs no cutout.
   const unlikelyDepth = options.selectiveDepth && style.depth === 'auto' &&
     (!t || t.kind === 'none' || (t.kind !== 'above' && t.cover < 0.012 && t.reach < 0.08));
-  if (faceHit || unlikelyDepth) {
+  if (faceHit || uiHit || unlikelyDepth) {
     words.splice(0, words.length, ...originalWords.map((word) => ({ ...word, depth: undefined })));
     bbox = originalBox;
     t = null;
   }
-  if (intersectsFaces(words, ink, input.protectedFaces ?? [], video, style)) {
-    if (input.clearanceRetry) {
-      // There is no usable face-clear space in this slice. Keep its subtitle cue, but do not
-      // burn glyphs onto a face. The pipeline reports the omitted visual slice.
+  const faceOverlap = intersectsFaces(words, ink, faces, video, style);
+  const [left, top, right, bottom] = boundsOverflow(words, ink, input.safeBounds, video, style);
+  if (faceOverlap || left > 0 || top > 0 || right > 0 || bottom > 0) {
+    const retries = input.clearanceRetries ?? 0;
+    if (retries >= 2) {
+      // No usable safe layout in this slice. Its subtitle cue is preserved by the pipeline.
       return { group: { ...timing, words: [], bbox: { x: rx, y: ry, w: 0, h: 0 }, region }, tuck: null };
     }
-    // Reserve extra room for the entrance motion too. The original region already avoids the
-    // sampled faces; an inset prevents oversized glyphs and effects from reaching its edge.
-    const padX = Math.min(0.025, region.w * 0.12);
-    const padY = Math.min(0.025, region.h * 0.12);
-    return layoutGroupDetailed({ ...input, clearanceRetry: true, speaker: null,
+    // Reserve the measured overflow plus a small margin; only inset edges that need it.
+    const padX = faceOverlap ? Math.min(0.025, region.w * 0.12) : 0;
+    const padY = faceOverlap ? Math.min(0.025, region.h * 0.12) : 0;
+    const padding = (over: number, minimum: number, dimension: number, extent: number) =>
+      Math.min(extent * 0.22, Math.max(minimum, over > 0 ? over / dimension + 0.006 : 0));
+    const l = padding(left, padX, video.width, region.w);
+    const r = padding(right, padX, video.width, region.w);
+    const a = padding(top, padY, video.height, region.h);
+    const b = padding(bottom, padY, video.height, region.h);
+    return layoutGroupDetailed({ ...input, clearanceRetries: retries + 1, speaker: null,
       style: { ...style, depth: 'off' },
-      region: { ...region, x: region.x + padX, y: region.y + padY, w: region.w - 2 * padX, h: region.h - 2 * padY },
+      region: { ...region, x: region.x + l, y: region.y + a, w: region.w - l - r, h: region.h - a - b },
     });
   }
   return { group: { ...timing, words, bbox, region }, tuck: t };
 }
 
-/** Conservative box around the actual glyphs, including the largest entrance motion. */
+/** Conservative box around the actual glyphs, including entrance and exit motion. */
+function motionRect(word: LaidOutWord, ink: WordInk, style: StyleOptions) {
+  const rect = clearRect(word, ink);
+  const scalePad = ['slam', 'pop', 'bounce', 'cinematic'].includes(style.animation) ? 0.07 : 0;
+  const dx = scalePad * (rect.r - rect.l) + (style.animation === 'cinematic' ? 0.18 * word.fontSizePx * Array.from(word.text).length : 0);
+  const dy = scalePad * (rect.b - rect.t) + (['slide', 'bounce', 'float'].includes(style.animation) ? 0.42 * word.fontSizePx : 0);
+  return { l: rect.l - dx, r: rect.r + dx, t: rect.t - dy - 0.08 * word.fontSizePx, b: rect.b + dy };
+}
+
 function intersectsFaces(words: LaidOutWord[], ink: WordInk[], faces: Box[], video: Pick<VideoInfo, 'width' | 'height'>, style: StyleOptions): boolean {
   if (!faces.length) return false;
   return words.some((word, i) => {
-    const rect = clearRect(word, ink[i]!);
-    const scalePad = ['slam', 'pop', 'bounce', 'cinematic'].includes(style.animation) ? 0.07 : 0;
-    const dx = scalePad * (rect.r - rect.l) + (style.animation === 'cinematic' ? 0.18 * word.fontSizePx * Array.from(word.text).length : 0);
-    const dy = scalePad * (rect.b - rect.t) + (['slide', 'bounce', 'float'].includes(style.animation) ? 0.42 * word.fontSizePx : 0);
-    return faces.some((face) => rect.l - dx < (face.x + face.w) * video.width &&
-      rect.r + dx > face.x * video.width && rect.t - dy < (face.y + face.h) * video.height &&
-      rect.b + dy > face.y * video.height);
+    const rect = motionRect(word, ink[i]!, style);
+    return faces.some((face) => rect.l < (face.x + face.w) * video.width &&
+      rect.r > face.x * video.width && rect.t < (face.y + face.h) * video.height &&
+      rect.b > face.y * video.height);
   });
+}
+
+function boundsOverflow(words: LaidOutWord[], ink: WordInk[], bounds: Box | undefined, video: Pick<VideoInfo, 'width' | 'height'>, style: StyleOptions): [number, number, number, number] {
+  if (!bounds || words.length === 0) return [0, 0, 0, 0];
+  const rects = words.map((word, i) => motionRect(word, ink[i]!, style));
+  return [
+    Math.max(0, bounds.x * video.width - Math.min(...rects.map((r) => r.l))),
+    Math.max(0, bounds.y * video.height - Math.min(...rects.map((r) => r.t))),
+    Math.max(0, Math.max(...rects.map((r) => r.r)) - (bounds.x + bounds.w) * video.width),
+    Math.max(0, Math.max(...rects.map((r) => r.b)) - (bounds.y + bounds.h) * video.height),
+  ];
+}
+
+function styleSafeBounds(style: StyleOptions): Box | undefined {
+  if (!style.safeArea) return undefined;
+  const margin = (value: number) => Math.max(0.05, Math.min(0.45, Number.isFinite(value) ? value : 0));
+  const { left, top, right, bottom } = style.safeArea;
+  const x = margin(left), y = margin(top);
+  return { x, y, w: 1 - x - margin(right), h: 1 - y - margin(bottom) };
 }
 
 /** The same region gets the same type scale; normal fitting handles long words in narrow shots. */
@@ -1036,6 +1074,32 @@ export function availableSpaceScale(region: Region, video: Pick<VideoInfo, 'widt
   const widthRatio = region.w / (portrait ? 0.68 : 0.32);
   const heightRatio = region.h / (portrait ? 0.30 : 0.48);
   return Math.max(1, Math.min(1.30, widthRatio, heightRatio));
+}
+
+/** The smallest visible word must be legible at normal phone viewing scale. */
+function captionMinSize(group: LaidOutGroup): number {
+  return group.words.length ? Math.min(...group.words.map((w) => w.fontSizePx)) : 0;
+}
+
+/** Compact hierarchy when an isolated display-size key would shrink the entire caption. */
+function compactLayout(input: GroupLayoutInput, region: Region): ReturnType<typeof layoutGroupDetailed> {
+  const normal = input.style.typeScale?.normal ?? { size: 1, weight: 700 };
+  const key = input.style.typeScale?.key ?? { size: 1.5, weight: 800 };
+  return layoutGroupDetailed({ ...input, region, speaker: null, person: null, style: {
+    ...input.style, depth: 'off', keyOwnLine: false, keyUppercase: false,
+    typeScale: { ...input.style.typeScale, key: { ...key, size: Math.min(key.size, normal.size * 1.5, 1.4) } },
+  } });
+}
+
+function bodyLayout(input: GroupLayoutInput, region: Region, floor: number): LaidOutGroup {
+  // The chest band is deliberately foreground-only; tucks can pull words toward the face.
+  const safeBounds = input.safeBounds ? { ...input.safeBounds, h: PORTRAIT_BODY_BOTTOM - input.safeBounds.y } : undefined;
+  const bodyInput = { ...input, safeBounds };
+  const initial = layoutGroupDetailed({ ...bodyInput, region, speaker: null, person: null,
+    style: { ...input.style, depth: 'off' } }).group;
+  if (captionMinSize(initial) >= floor * 0.95) return initial;
+  const compact = compactLayout(bodyInput, region).group;
+  return captionMinSize(compact) > captionMinSize(initial) ? compact : initial;
 }
 
 /** Glyph ink and leading letters of a word (px), for the depth tuck. */
@@ -1151,6 +1215,7 @@ export function layoutGroups(
       options,
       speaker: tucks(gs) ? speakerFor(scene, group.startMs, group.endMs) : null,
       protectedFaces: options.protectedFaces?.[i],
+      safeBounds: options.bodyRegions ? styleSafeBounds(gs) : undefined,
     };
   });
   // With mattes, the person over each caption's on-screen life (the span the pipeline computes
@@ -1179,7 +1244,24 @@ export function layoutGroups(
     }
     i = j;
   }
-  const laid = pass.map(({ group: out }, i) => {
+  const laid = pass.map(({ group: primary }, i) => {
+    const input = inputs[i]!;
+    const bodyRegion = options.bodyRegions?.[i];
+    let out = primary;
+    const requested = baseSizePx(video, input.style) * Math.min(input.style.typeScale?.normal?.size ?? 1, input.style.typeScale?.minor?.size ?? 1);
+    const floor = Math.min(READABLE.portrait.minShare * video.width, requested);
+    if (options.bodyRegions && video.height > video.width && style.position === 'auto' && captionMinSize(out) < floor * 0.95 &&
+      out.region.w >= 0.40 && out.region.h >= 0.10) {
+      // Prefer a more compact, readable caption inside the primary social area before moving it.
+      const compact = compactLayout(input, out.region).group;
+      if (captionMinSize(compact) > captionMinSize(out)) out = compact;
+    }
+    if (bodyRegion && (captionMinSize(out) < floor * 0.95 || out.region.w < 0.40 || out.region.h < 0.10)) {
+      const body = bodyLayout(input, bodyRegion, floor);
+      if (body.words.length && captionMinSize(body) >= captionMinSize(out) - 0.01) {
+        out = { ...body, placement: 'body' };
+      }
+    }
     const override = options.groupStyles?.[i];
     if (override) out.style = override;
     const treatment = groups[i]!.treatment;

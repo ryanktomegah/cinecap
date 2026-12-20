@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_STYLE, type CaptionGroup, type LaidOutGroup, type Region, type SceneAnalysis, type StyleOptions, type Tier } from '../core/types.js';
+import { DEFAULT_STYLE, SOCIAL_SAFE_AREA, type CaptionGroup, type LaidOutGroup, type Region, type SceneAnalysis, type StyleOptions, type Tier } from '../core/types.js';
+import { createCanvas } from '@napi-rs/canvas';
+import { drawFrame } from '../render/draw.js';
 import { autoBaseSize, DECORATION, LINE_BREAK_COST, layoutGroups, rankSplits, READABLE, registerFonts, underlineTop, type GroupLayoutInput } from './index.js';
 
 const T: Record<string, Tier> = { m: 'minor', n: 'normal', k: 'key' };
@@ -652,4 +654,58 @@ it('omits a visual slice when every possible glyph would cover a protected face'
     protectedFaces: [[{ x: 0, y: 0, w: 1, h: 1 }]],
   });
   expect(timeline.groups[0]!.words).toEqual([]);
+});
+
+
+describe('portrait chest fallback typography', () => {
+  const stack: StyleOptions = { ...DEFAULT_STYLE, font1: 'Inter', depth: 'auto', baseSize: 0.086,
+    typeScale: { minor: { size: 0.8, weight: 700 }, normal: { size: 0.8, weight: 700 }, key: { size: 3, weight: 900 } },
+    keyOwnLine: true, keyUppercase: true, animation: 'slam' };
+  const cue = g('the:m butterfly:k would:m have:n the:m strength:n');
+  const body: Region = { x: 0.123, y: 0.64, w: 0.687, h: 0.168, align: 'center', vAlign: 'top' };
+
+  it('keeps speech visible and comfortably sized on the chest when the strict region is too narrow', () => {
+    const strict: Region = { x: 0.111, y: 0.41, w: 0.10, h: 0.24, align: 'center', vAlign: 'middle' };
+    const face = { x: 0.22, y: 0.14, w: 0.60, h: 0.46 };
+    const result = layoutGroups([cue], [strict], PORTRAIT, stack, { bodyRegions: [body], protectedFaces: [[face]] }).groups[0]!;
+    expect(result.placement).toBe('body');
+    expect(result.words).toHaveLength(cue.words.length);
+    expect(Math.min(...result.words.map((w) => w.fontSizePx))).toBeGreaterThanOrEqual(0.045 * 1080 * 0.95);
+    expect(result.bbox.y).toBeGreaterThan((face.y + face.h) * 1920);
+    expect(result.bbox.y + result.bbox.h).toBeLessThanOrEqual((body.y + body.h) * 1920 + 1);
+    expect(result.words.every((w) => w.depth !== 'behind')).toBe(true);
+  });
+
+  it('keeps a roomy primary region instead of moving captions into the chest band', () => {
+    const strict: Region = { x: 0.111, y: 0.15, w: 0.711, h: 0.35, align: 'center', vAlign: 'middle' };
+    const result = layoutGroups([g('the:m butterfly:k')], [strict], PORTRAIT, stack, { bodyRegions: [body] }).groups[0]!;
+    expect(result.placement).toBeUndefined();
+    expect(result.region).toEqual(strict);
+  });
+});
+
+
+it('keeps the animated stack ink inside the explicit portrait social area', () => {
+  const region: Region = { x: 0.111, y: 0.15, w: 0.711, h: 0.50, align: 'center', vAlign: 'middle' };
+  const style: StyleOptions = { ...DEFAULT_STYLE, animation: 'slam', baseSize: 0.086, safeArea: SOCIAL_SAFE_AREA,
+    typeScale: { minor: { size: 0.8, weight: 700 }, normal: { size: 0.8, weight: 700 }, key: { size: 3, weight: 900 } },
+    keyOwnLine: true, keyUppercase: true, keyDecoration: 'underline' };
+  const timeline = layoutGroups([g('for:m meaning:k')], [region], PORTRAIT, style, { bodyRegions: [undefined] });
+  expect(timeline.groups[0]!.words).toHaveLength(2);
+  const canvas = createCanvas(360, 640);
+  const ctx = canvas.getContext('2d');
+  for (let t = 0; t < 2000; t += 1000 / 30) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, 360, 640);
+    ctx.setTransform(1 / 3, 0, 0, 1 / 3, 0, 0);
+    drawFrame(ctx, timeline, t, { createLayer: (w, h) => createCanvas(w, h) });
+    const rgba = ctx.getImageData(0, 0, 360, 640).data;
+    let outside = 0;
+    for (let y = 0; y < 640; y++) for (let x = 0; x < 360; x++) {
+      if (x >= Math.floor(360 * SOCIAL_SAFE_AREA.left) && x < Math.ceil(360 * (1 - SOCIAL_SAFE_AREA.right)) &&
+        y >= Math.floor(640 * SOCIAL_SAFE_AREA.top) && y < Math.ceil(640 * (1 - SOCIAL_SAFE_AREA.bottom))) continue;
+      if (rgba[(y * 360 + x) * 4 + 3]! >= 128) outside++;
+    }
+    expect(outside).toBeLessThan(2);
+  }
 });

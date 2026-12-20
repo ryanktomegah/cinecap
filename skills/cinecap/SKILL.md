@@ -119,13 +119,30 @@ ffmpeg -v error -i talk.captioned.mp4 -vf "fps=1/2,scale=480:-2,tile=4x4" -frame
 
 Check that:
 - every caption reads clearly;
-- no caption covers a face;
+- no caption covers a face, including the first frame after every camera cut;
+- captions use the available space and are comfortably readable on a phone;
+- vertical captions stay clear of the right-side controls and bottom interface;
 - key words are the right ones;
 - names are spelled right;
 - nothing looks glitchy where a word goes behind the speaker.
 
 If you can't view images, run `cinecap talk.mp4 -t talk.transcript.json --no-video --preview preview/`
 and ask the user to open `preview/index.html`.
+
+### Portrait placement review
+
+The default portrait layout tries the conservative social safe area first. It can use a compact
+style in tight spaces, then a lower chest band if no readable primary layout exists. A timeline
+group with `placement: "body"` uses that fallback and retains an 18% bottom margin and the original
+side margins. Review those frames against the expected platform overlay; an expanded description
+can occupy more of the bottom area. Explicit `--safe-area social` enforces the stricter 35% bottom
+margin, and a custom safe area is respected without relaxing it.
+
+When reviewing a timeline, look at each group's `region`, `bbox`, and the actual `fontSizePx` of
+its words. Target at least roughly 4.5% of the portrait frame width for the small words, when the
+chosen style permits. If Cinecap reports a visual slice with no face-clear space, the subtitle still
+contains its speech. Prefer reframing the source or choosing a more compact treatment to restore a
+readable, face-clear caption. Never approve a face collision to make text bigger.
 
 ## 7. Fix specific captions
 
@@ -147,7 +164,7 @@ and ask the user to open `preview/index.html`.
 | `--srt f.srt`, `--vtt f.vtt` | Subtitle sidecar files |
 | `-l fr` | Spoken language, if detection is wrong (French gets French punctuation and guillemets) |
 | `-m large-v3-turbo` | Bigger, more accurate speech model; a one-time download of about 1.6 GB, so ask the user first |
-| `--safe-area social`, `--safe-area none` | Keep captions out of app UI; `social` is the default for 9:16 |
+| `--safe-area social`, `--safe-area none` | Enforce the strict social margins or disable reserved app UI bands; the portrait default can use the lower chest fallback |
 | `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
 
 ## Rules

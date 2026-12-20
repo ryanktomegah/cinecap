@@ -23,7 +23,7 @@ You get `talk.captioned.mp4`:
 
   One look holds for the whole video, and the same treatment never comes twice in a row. `--seed` gives another variation you can reproduce, and `--no-director` turns this off.
 - **Text behind the speaker.** In the `headline`, `float` and `stack` looks, the big key word can tuck behind the person's shoulder or the top of their head, cut along their outline by a person matte. A legibility guard measures, frame by frame, how much of each word is covered. If the speaker would hide more than 25%, the word moves in front with a short fade, so it never pops.
-- **Keeps clear of faces and on-screen text.** Captions never cover a face, or text already in the footage: titles, stickers, captions burned in by another tool. In 9:16 the block sits below the chin, or above the head when there is no room; in 16:9 it sits in the empty space beside the face. Placement follows shot changes and sustained speaker movement; the caption can carry across a cut without changing its word timing. Type grows in roomy regions and fits smaller spaces. If a shot has no safe space at all, the tool reports the omitted visual slice and preserves its subtitle cue.
+- **Keeps clear of faces and on-screen text.** Captions never cover a face, or text already in the footage: titles, stickers, captions burned in by another tool. In 9:16 the block sits below the chin, or above the head when there is no room; in 16:9 it sits in the empty space beside the face. Placement follows shot changes and sustained speaker movement; the caption can carry across a cut without changing its word timing. Type grows in roomy regions and fits smaller spaces. On a tight portrait close-up, the default tries a lower chest band before shrinking captions to an unreadable size; it retains the right-side margin and at least 18% at the bottom. Explicit `--safe-area social` keeps the stricter 35% bottom margin. If a shot has no face-clear space at all, the tool reports the omitted visual slice and preserves its subtitle cue.
 - **Editable and portable.** Save the layout as JSON (`--timeline`), edit any word, size or colour, and re-render it (`cinecap render`). You can also export:
   - a transparent overlay for Premiere, Resolve or Final Cut (`--overlay`), with the depth cutout baked into the alpha;
   - SRT or VTT sidecars, the VTT with word timings;
@@ -116,6 +116,7 @@ Text behind the speaker costs about 8 s of computing per second of caption that 
 | `-a, --animation` | `float`, `slam`, `pop`, `slide`, `fade`, `bounce`, `typewriter`, `wave`, `cinematic`, `highlight` |
 | `--depth` | text behind the speaker: `off`, `auto` (big key words), `always` |
 | `--no-director`, `--seed` | turn off per-caption variety, or pick another take |
+| `--safe-area` | `social` (strict), `none`, or `top,right,bottom,left` fractions; automatic portrait uses a lower chest fallback when needed |
 | `--position` | `auto`, or `top-left` … `bottom-right` |
 | `--align` | line alignment: `auto`, `left`, `center`, `right` |
 | `--ghost` | show upcoming words dim before they are spoken |

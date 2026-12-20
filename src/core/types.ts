@@ -273,6 +273,8 @@ export interface SafeArea {
  *  launch demo (x 120–888, y 288–1248 on 1080×1920); the earlier 10/14/22/5 % let captions run into
  *  the description and the right rail. */
 export const SOCIAL_SAFE_AREA: SafeArea = { top: 0.15, right: 0.178, bottom: 0.35, left: 0.111 };
+/** Lower limit of the portrait chest fallback, retaining 18% at the bottom. */
+export const PORTRAIT_BODY_BOTTOM = 0.82;
 
 // ───────────────────────────── Director ─────────────────────────────
 
@@ -339,6 +341,8 @@ export interface LaidOutGroup {
   /** Per-group style overrides from the director, merged over Timeline.style by the renderer. */
   style?: Partial<StyleOptions>;
   treatment?: Treatment;
+  /** Uses the lower chest band when the standard portrait social area cannot fit legible text. */
+  placement?: 'body';
 }
 
 /** Everything the renderer needs. Pure data: can be saved as JSON and re-rendered later. */

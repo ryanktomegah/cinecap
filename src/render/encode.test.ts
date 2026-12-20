@@ -79,6 +79,23 @@ describe.skipIf(!hasFfmpeg)('renderVideo (ffmpeg, synthetic 2 s clip)', () => {
     expect(stats!.reusedFrames).toBeGreaterThan(0); // settled holds reuse pixels
   });
 
+  it('preserves variable-rate phone footage frame timestamps without dropping or duplicating frames', async () => {
+    const variable = join(dir, 'variable.mp4');
+    const out = join(dir, 'variable-burn.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=160x284:r=30:d=2',
+      '-vf', "select='not(eq(mod(n,4),1))'", '-fps_mode', 'vfr', '-enc_time_base', 'filter', '-c:v', 'libx264', variable]);
+    const timestamps = (file: string) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', file], { encoding: 'utf8' })).frames
+      .map((f: { best_effort_timestamp_time: string }) => Number(f.best_effort_timestamp_time));
+    const video = { path: variable, width: 160, height: 284, fps: 22.5, durationMs: 2000, hasAudio: false };
+    const tl = buildTimeline([{ startMs: 0, endMs: 2000, words: [['hello', 'normal', 0, 1000, 0]] }], { video });
+    await renderVideo(tl, { output: out, mode: 'burn' });
+    const expected = timestamps(variable);
+    const actual = timestamps(out);
+    expect(actual).toHaveLength(expected.length);
+    actual.forEach((t: number, i: number) => expect(t).toBeCloseTo(expected[i], 3));
+  });
+
   it('writes a ProRes 4444 overlay with alpha, trimmed', async () => {
     const out = join(dir, 'overlay.mov');
     await renderVideo(timeline(), { output: out, mode: 'overlay', fromMs: 500, toMs: 1500 });
@@ -397,6 +414,7 @@ describe('ffmpegArgs', () => {
     expect(s).toContain('-crf 18');
     expect(s).toContain('+faststart');
     expect(s).toContain('-c:a aac');
+    expect(s).toContain('-fps_mode vfr -enc_time_base filter');
   });
   it('overlay: ProRes 4444 for .mov, VP9 alpha for .webm, straight alpha', () => {
     const mov = ffmpegArgs(tl, { output: 'o.mov', mode: 'overlay', crf: 18, preset: 'medium', fromMs: 0, durMs: 1000, audio: 'none', matrix: 'bt709' }).join(' ');
