@@ -239,8 +239,9 @@ person matte and applies the per-frame legibility guard (more than `style.depthM
 0.25, of a word's ink covered → drawn in front). Layout only marks candidates and places them.
 
 - `'off'` / unset: no word carries `depth`.
-- `'auto'`: key words whose effective size is ≥ 1.6× the base (tier size × face compensation)
-  get `depth: 'behind'`. Big letters survive a partial cover; small words never go behind.
+- `'auto'`: key words whose effective size is ≥ 1.45× the base (tier size × face compensation)
+  get `depth: 'behind'` (0.2.0: was 1.6×, which left the default 1.5× key of documentary, film,
+  punch and karaoke out). Big letters survive a partial cover; ordinary words never go behind.
 - `'always'`: every word.
 
 **Tuck.** When depth is on and the caption has a speaker (the largest face in `scene.faces`
@@ -410,3 +411,12 @@ shapes for free. Layout measures at 1000 px, i.e. the display cut: captions draw
   the canvas draws, but the look is not curated for those scripts.
 - Groups longer than about 12 words with `maxLines` > 3 are searched exhaustively; fine for
   captions, slow for paragraphs.
+
+## Minimum text size (`style.minText`, 0.2.0)
+
+Ordinary words (minor and normal tiers) never start below `minText` × the frame's short side; the
+base size is raised and the key keeps its ratio. The readable floor used when a block must shrink
+also respects it. Set to 0.06 in `stack` (landscape; 0.05 portrait), `glow`, `minimal`,
+`documentary`, `film`, `punch` and `karaoke`; unset in `headline` and `float`, whose ordinary words
+are already that big. On a 1180 px tall 16:9 clip the lead-ins of those looks went from 41–55 px
+to at least 71 px.

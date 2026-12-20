@@ -99,7 +99,7 @@ const program = new Command();
 program
   .name('cinecap')
   .description('Cinematic captions for talking-head video: word-timed, emphasis-aware, placed around the face.')
-  .version('0.1.0');
+  .version('0.2.0');
 
 program
   .command('caption', { isDefault: true })

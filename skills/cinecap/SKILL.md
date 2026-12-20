@@ -82,9 +82,11 @@ If a passage is unintelligible, leave it as it is and tell the user.
 | `headline` (default for 16:9) | Interviews, podcasts. A bold block beside the face, with a heavy, underlined or serif-italic key word. |
 | `stack` (default for 9:16) | Reels and shorts. Small lines and one huge capitalised key word. |
 | `float` | Calm, premium talks. Light text, and the key word floats in large and bold. |
-| `glow` | Upbeat content. Upcoming words are dimmed, and the key word sits in a glowing box. |
+| `glow` | Upbeat content. Words appear as spoken, and the key word sits in a white box. |
 | `minimal` | Quiet or serious content. Small text, and the key word is set in bold. |
-| `documentary`, `film`, `punch`, `karaoke` | Other looks. Run `cinecap presets` to see them all. |
+| `documentary`, `film`, `punch`, `karaoke` | Colour looks: key words in a colour picked from the footage (`--accent` to choose it). Run `cinecap presets` to see them all. |
+
+Every look can put its big key word behind the speaker (`--depth off` turns it off).
 
 Keep the default unless the user asks for something else or the content clearly calls for another look.
 Each caption already varies by content: numbers come out big, punchlines are underlined, asides stay quiet.

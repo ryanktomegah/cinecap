@@ -1,6 +1,6 @@
 {
   "name": "cinecap",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open-source cinematic captions: word-timed, emphasis-aware, face-aware captions burned into video.",
   "license": "Apache-2.0",
   "type": "module",

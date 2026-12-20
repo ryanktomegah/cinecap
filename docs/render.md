@@ -32,9 +32,12 @@ it; the switcher starts on "as authored", so the preview never silently restyles
   opacity and blur animate: the block is already placed, so there is no rise, scale or tracking
   jump. Waiting words carry at most 0.02 em of the style's entrance blur, and their shadow alpha
   follows opacity again (≈ opacity²), so dim words stay light instead of grey. Highlight ignores it
-  (it already shows the group dimmed). Over bright backgrounds the readability floor below raises
-  a failing dim word's opacity and, if needed, gives it a glyph-hugging soft shadow.
+  (it already shows the group dimmed). `glow` and `minimal` set `ghostOpacity` 0.03: coming words
+  are barely there, then light up when spoken. The readability floor below is opt-in only.
 - **Hold:** a word stays until its group ends.
+- **Highlight pill colour:** the accent; under a word that is itself in the accent colour, a white
+  pill with the word re-inked dark (the old dark pill is gone). The pill reaches 0.05 em higher than
+  the word box so an i/j dot never pokes out; karaoke uses line height 1.3 so it clears the next line.
 - **Exit:** the whole group leaves together and is gone *by* `group.endMs`, so back-to-back groups
   never overlap in one region. The exit takes 180 ms (the reel measures 150–200 ms): opacity
   ease-in (quad). The motion styles also scale to 0.96 and drift up by 0.08 em; `float`, `slam` and
@@ -165,7 +168,11 @@ frame. Some dim words had a fill darker than their ring (the ratio is then ring 
 harsher than an average over the word box (the coordinator's note had 2.1–2.5:1 for
 the same words); every number in this section uses it.
 
-**What renderVideo does** (`ghostFloor`, default on; only when some group draws ghost words). It
+**Opt-in since 0.2.0** (`ghostFloor: true`). The founder review found its glyph shadow read as a
+dark glow around the words (and inside the glow look's box), so it is off by default and the dim
+looks use a 3 % ghost instead.
+
+**What renderVideo does** (`ghostFloor: true`; only when some group draws ghost words). It
 is the least intervention that reaches 3:1, word by word:
 1. `sampleBackdrop`: one ffmpeg pass at half the video size, 5 frames/s, read with the burn's
    colour matrix, over each word's dim window (group start → its appear time). Per word: the box's
@@ -242,8 +249,8 @@ front).
 - Burn and overlay use the same pixels. In overlay mode the cutout is in the alpha channel.
 - Words stay in front, whatever the matte says, in four cases:
   - `style.depth: 'off'`.
-  - Text backgrounds and the highlight pill: a box in front of a word that sits behind reads as
-    broken layering.
+  - Text backgrounds: a box in front of a word that sits behind reads as broken layering. (The
+    highlight pill is drawn on its lit word's layer, so it goes behind with the word.)
   - Any word whose life has a frame without a matte, because the cut would pop in at the span
     edge.
   - No layers are available.

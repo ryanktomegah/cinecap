@@ -22,7 +22,7 @@ You get `talk.captioned.mp4`:
   - ordinary lines keep the look's default.
 
   One look holds for the whole video, and the same treatment never comes twice in a row. `--seed` gives another variation you can reproduce, and `--no-director` turns this off.
-- **Text behind the speaker.** In the `headline`, `float` and `stack` looks, the big key word can tuck behind the person's shoulder or the top of their head, cut along their outline by a person matte. A legibility guard measures, frame by frame, how much of each word is covered. If the speaker would hide more than 25%, the word moves in front with a short fade, so it never pops.
+- **Text behind the speaker.** In every look, the big key word can tuck behind the person's shoulder or the top of their head, cut along their outline by a person matte. A legibility guard measures, frame by frame, how much of each word is covered. If the speaker would hide more than 25%, the word moves in front with a short fade, so it never pops.
 - **Keeps clear of faces, on-screen text and products.** Captions never cover a face, text already in the footage (titles, stickers, captions burned in by another tool), or a product or prop such as a phone, bottle or screen; they also prefer calm areas of the frame over eye-catching ones (`--avoid` picks which, faces are always on). In 9:16 the block sits below the chin, or above the head when there is no room; in 16:9 it sits in the empty space beside the face. Placement follows shot changes and sustained speaker movement; the caption can carry across a cut without changing its word timing. Type grows in roomy regions and fits smaller spaces. On a tight portrait close-up, the default tries a lower chest band before shrinking captions to an unreadable size; it retains the right-side margin and at least 18% at the bottom. Explicit `--safe-area social` keeps the stricter 35% bottom margin. If a shot has no face-clear space at all, the tool reports the omitted visual slice and preserves its subtitle cue.
 - **Editable and portable.** Save the layout as JSON (`--timeline`), edit any word, size or colour, and re-render it (`cinecap render`). You can also export:
   - a transparent overlay for Premiere, Resolve or Final Cut (`--overlay`), with the depth cutout baked into the alpha;
@@ -103,10 +103,15 @@ Text behind the speaker costs about 8 s of computing per second of caption that 
 |---|---|---|
 | `headline` | Bold sans block; serif italic or heavy and underlined | auto |
 | `float` | Light sans; key word large and bold on its own line | auto |
-| `glow` | Words lit as spoken; serif italic in a lit box | off |
-| `stack` | Small bold lines; one huge upper-case word, underlined | auto |
-| `minimal` | Quiet regular weight, upcoming words dim; key word bold | off |
-| `documentary`, `film`, `punch`, `karaoke` | Older colour looks (accent from the footage) | off |
+| `glow` | Words appear as spoken; serif italic key word in a white box | auto |
+| `stack` | Bold lines; one huge upper-case word, underlined | auto |
+| `minimal` | Quiet regular weight, words appear as spoken; key word bold | always |
+| `documentary` | Montserrat, mixed sizes, key words in the accent colour | auto |
+| `film` | Serif italic key words that settle in from a soft blur | auto |
+| `punch` | Condensed capitals, key words in the accent colour | auto |
+| `karaoke` | Whole caption shown, the spoken word lit in an accent box (white box with dark text when the word itself is in the accent colour) | auto |
+
+The accent colour is picked from the footage (its strongest colour, lightened); `--accent` sets your own.
 
 ### Options
 
@@ -122,7 +127,8 @@ Text behind the speaker costs about 8 s of computing per second of caption that 
 | `--ghost` | show upcoming words dim before they are spoken |
 | `--font1`, `--font2`, `--font-file` | fonts for normal and key words; register your own TTF/OTF |
 | `--color`, `--no-accent` | one fixed colour, or no accent on key words |
-| `--accent yellow` | key-word and highlight colour (hex or a name) instead of the one picked from the footage |
+| `--accent yellow` | key-word and highlight colour (hex or yellow, white, orange, red, pink, green, blue, cyan, purple) instead of the one picked from the footage |
+| `--avoid` | what captions keep clear of besides faces: `text`, `objects`, `salient` (comma list), `all` or `none` |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
 | `--uniform`, `--single-line`, `--uppercase`, `--scale` | layout controls |
 | `--min-words`, `--max-words` | caption length |
