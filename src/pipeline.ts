@@ -29,7 +29,7 @@ import {
   transcribe,
   type FixReport,
 } from './speech/index.js';
-import { analyzeScene, planCaptionPlacement, computeMattes, openMattes } from './vision/index.js';
+import { analyzeScene, AVOID_ALL, planCaptionPlacement, computeMattes, openMattes, type AvoidSet } from './vision/index.js';
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 
 export interface LlmConfig {
@@ -55,6 +55,8 @@ export interface CaptionJob {
   fixes?: string[];
   /** Overrides applied after the preset (CLI flags). */
   style?: Partial<StyleOptions>;
+  /** What auto placement keeps clear of besides faces (always): text, objects, salient. Default all. */
+  avoid?: AvoidSet;
   grouping?: Partial<GroupingOptions>;
   llm?: LlmConfig;
   fonts?: string[];
@@ -205,10 +207,18 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   // the transcript is in.
   for (const f of job.fixes ?? []) parseFix(f);
   const transcriptP: Promise<Transcript> = getTranscript({ ...job, input, log, progress }).then((r) => r.transcript);
-  const sceneP = analyzeScene(input, { onProgress: (p) => progress('scene', p) });
+  const avoid = job.avoid ?? AVOID_ALL;
+  // Detectors that are switched off are not run at all (they also key the scene cache).
+  const sceneP = analyzeScene(input, {
+    onProgress: (p) => progress('scene', p),
+    detectText: avoid.text,
+    detectObjects: avoid.objects,
+    detectSaliency: avoid.salient,
+  });
   const [transcript, scene] = await Promise.all([transcriptP, sceneP]);
   log('transcript', `${transcript.words.length} words, language ${transcript.language}`);
-  log('scene', `${scene.faces.filter((f) => f.faces.length).length}/${scene.faces.length} samples with a face, accent ${scene.accentColor ?? 'none'}`);
+  log('scene', `${scene.faces.filter((f) => f.faces.length).length}/${scene.faces.length} samples with a face, accent ${scene.accentColor ?? 'none'}` +
+    (scene.objects?.length ? `, objects ${[...new Set(scene.objects.map((o) => o.label))].join(', ')}` : ''));
   if (transcript.words.length === 0) throw new Error('No speech found in this video.');
 
   const portrait = scene.video.height > scene.video.width;
@@ -246,6 +256,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     // An explicitly set safe area is a hard user constraint. The portrait default can use the
     // lower chest when a strict social region would make the captions unreadable.
     bodyFallback: portrait && job.style?.safeArea === undefined,
+    avoid,
   });
   const visualGroups = placements.map((p) => p.group);
   const regions = placements.map((p) => p.region);
@@ -258,6 +269,12 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     selectiveDepth: true,
   };
   let timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
+  const obstacles = {
+    ...(avoid.objects && scene.objects ? { objects: scene.objects } : {}),
+    ...(avoid.text && scene.textRegions ? { text: scene.textRegions } : {}),
+  };
+  const withObstacles = (t: Timeline): Timeline => (Object.keys(obstacles).length ? { ...t, obstacles } : t);
+  timeline = withObstacles(timeline);
 
   // Depth (text behind the speaker): person mattes only while a word that may go behind is on
   // screen (from the first such word's entrance to the caption's end; a tucked word stays until the
@@ -271,7 +288,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     const depthGroupIds = new Set(timeline.groups.filter((g) => g.words.some((w) => w.depth === 'behind')).map((g) => g.id));
     let ref = await computeMattes(input, depthSpans, { onProgress: (p) => progress('depth', p) });
     mattes = openMattes(ref);
-    timeline = layoutGroups(visualGroups, regions, scene, style, { ...layoutOpts, mattes, depthGroupIds });
+    timeline = withObstacles(layoutGroups(visualGroups, regions, scene, style, { ...layoutOpts, mattes, depthGroupIds }));
     // The silhouette can move the tuck to a word that enters earlier: cover it too, so a word is
     // never drawn in front and then cut once its matte starts.
     const missing = behindSpans(timeline).filter((s) => !depthSpans.some((d) => d.fromMs <= s.fromMs && d.toMs >= s.toMs));

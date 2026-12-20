@@ -130,10 +130,35 @@ export interface TextRegion extends Box {
   score: number;
 }
 
+/** A product or prop in the footage (phone, bottle, mic, screen) that captions keep clear of. */
+export interface ObjectRegion extends Box {
+  fromMs: number;
+  toMs: number;
+  score: number;
+  /** COCO class name, e.g. "cell phone". */
+  label: string;
+}
+
+/**
+ * How eye-catching each part of a shot is, people excluded (U²-Net-p saliency, 0..255 per cell,
+ * row-major cols × rows over the frame). Captions prefer low values; it never blocks them.
+ */
+export interface SaliencyMap {
+  fromMs: number;
+  toMs: number;
+  cols: number;
+  rows: number;
+  data: number[];
+}
+
 export interface SceneAnalysis {
   video: VideoInfo;
   /** Burned-in text found in the footage. Optional (absent = not analysed). */
   textRegions?: TextRegion[];
+  /** Products and props per shot. Optional (absent = not analysed). */
+  objects?: ObjectRegion[];
+  /** Saliency per shot. Optional (absent = not analysed). */
+  saliency?: SaliencyMap[];
   /** Faces sampled at a fixed interval (default every 100 ms). */
   faces: FaceSample[];
   /** Scene cut times in ms (used to re-place captions when the shot changes). */
@@ -356,6 +381,8 @@ export interface Timeline {
   language?: string;
   /** Person mattes for depth, when any word may go behind the speaker. Optional. */
   mattes?: MatteRef;
+  /** What placement kept clear of (diagnostics only; the renderer ignores it). Optional. */
+  obstacles?: { objects?: ObjectRegion[]; text?: TextRegion[] };
   groups: LaidOutGroup[];
 }
 

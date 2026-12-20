@@ -8,5 +8,5 @@
 //   openMattes(ref, opts)                 → MatteSource (sync, interpolated in time, thin props removed)
 export { probeVideo } from './probe.js';
 export { analyzeScene, type AnalyzeOptions } from './analyze.js';
-export { chooseRegions, planCaptionPlacement, type AutoOptions } from './regions.js';
+export { AVOID_ALL, chooseRegions, parseAvoid, planCaptionPlacement, type AutoOptions, type AvoidSet } from './regions.js';
 export { computeMattes, openMattes, type MatteOptions, type OpenMattesOptions } from './matte.js';

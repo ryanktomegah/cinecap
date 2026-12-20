@@ -7,6 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
 import { captionVideo, defaultOutput, getTranscript, renderTimelineFile, type LlmConfig } from '../pipeline.js';
 import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.js';
+import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
 
 const ANIMATIONS: AnimationStyle[] = ['pop', 'slide', 'fade', 'bounce', 'typewriter', 'wave', 'cinematic', 'highlight'];
@@ -124,6 +125,13 @@ program
   .option('--no-director', 'same key-word treatment on every caption (no per-caption variety)')
   .option('--seed <n>', 'pick a different take of the per-caption variety', num(0, 1e9))
   .option('--safe-area <area>', 'strict safe area: social, none, or top,right,bottom,left fractions (portrait defaults to social with a chest fallback)')
+  .option('--avoid <list>', 'what captions keep clear of besides faces: text,objects,salient (default all), or none', (v: string) => {
+    try {
+      return parseAvoid(v);
+    } catch (e) {
+      throw new InvalidArgumentError(e instanceof Error ? e.message : String(e));
+    }
+  })
   .option('--min-words <n>', 'fewest words per caption', num(1, 8))
   .option('--max-words <n>', 'most words per caption', num(1, 8))
   .option('-t, --transcript <file>', 'use an existing transcript (.srt, .vtt, WhisperX/Scribe/cinecap .json) instead of transcribing')
@@ -193,6 +201,7 @@ program
       vocab: o.vocab,
       fixes: o.fix,
       style,
+      avoid: o.avoid,
       grouping: {
         ...(o.minWords !== undefined && { minWords: o.minWords }),
         ...(o.maxWords !== undefined && { maxWords: o.maxWords }),

@@ -29,6 +29,8 @@ yourself.
 | YuNet face detector 2023mar (OpenCV Zoo) | `assets/models/face_detection_yunet_2023mar.onnx` | MIT (licence file alongside) |
 | PP-OCRv3 text detector 2023may (OpenCV Zoo export of PaddleOCR) | `assets/models/text_detection_ppocrv3_2023may.onnx` | Apache-2.0 (licence file alongside) |
 | MODNet photographic portrait matting (official ONNX export) | `assets/models/modnet_photographic_portrait_matting.onnx` | Apache-2.0 for code and weights since 2022-01-28 (licence file alongside); older third-party conversions are CC BY-NC-SA and are not used. Checksums in `docs/vision.md` |
+| NanoDet-Plus-m 416 object detector (OpenCV Zoo) | `assets/models/object_detection_nanodet_2022nov.onnx` | Apache-2.0 (licence file alongside) |
+| U²-Net-p saliency | `assets/models/saliency_u2netp.onnx` | Apache-2.0 (licence file alongside) |
 | Inter | `assets/fonts/Inter` | SIL OFL 1.1 |
 | Instrument Serif | `assets/fonts/InstrumentSerif` | SIL OFL 1.1 |
 | Montserrat | `assets/fonts/Montserrat` | SIL OFL 1.1 |

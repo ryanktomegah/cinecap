@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOCIAL_SAFE_AREA, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SceneAnalysis } from '../core/types.js';
-import { avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, planAuto, planCaptionPlacement, PORTRAIT_BODY_BOTTOM, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
+import { AVOID_ALL, avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, parseAvoid, planAuto, planCaptionPlacement, PORTRAIT_BODY_BOTTOM, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
 
 const PORTRAIT = { w: 1080, h: 1920 };
 const LANDSCAPE = { w: 1920, h: 1080 };
@@ -364,5 +364,83 @@ describe('portrait chest fallback', () => {
     const sc = scene(PORTRAIT, 2000, () => [face(0.14, 0.13, 0.72, 0.47), face(0.08, 0.59, 0.84, 0.23)]);
     const [placement] = planCaptionPlacement(groups(2000, 2000), sc, 'auto', { safeArea: SOCIAL_SAFE_AREA, bodyFallback: true });
     expect(placement!.bodyRegion).toBeUndefined();
+  });
+});
+
+describe('auto — objects and saliency (--avoid)', () => {
+  // Landscape, speaker on the left: the default block sits right of the face.
+  const f = face(0.2, 0.25, 0.14, 0.25);
+  const base = () => scene(LANDSCAPE, 6000, () => [f]);
+  const obj = (x: number, y: number, w: number, h: number) => ({ x, y, w, h, fromMs: 0, toMs: 6000, score: 0.5, label: 'cell phone' });
+
+  it('never covers a detected object (hard, like text), and stays clear of the face', () => {
+    const before = chooseRegions(groups(6000), base(), 'auto')[0]!;
+    const phone = obj(0.62, 0.3, 0.12, 0.3); // inside the default right-of-face region
+    expect(intersects(before, phone)).toBe(true);
+    const sc = { ...base(), objects: [phone] };
+    for (const r of chooseRegions(groups(6000), sc, 'auto')) {
+      expect(intersects(r, phone)).toBe(false);
+      expect(intersects(r, f)).toBe(false);
+    }
+    // Switched off: placed as before.
+    const off = chooseRegions(groups(6000), sc, 'auto', { avoid: { text: true, objects: false, salient: true } })[0]!;
+    expect(off).toEqual(before);
+  });
+
+  it('only avoids an object in its own shot', () => {
+    const phone = { ...obj(0.62, 0.3, 0.12, 0.3), fromMs: 3000, toMs: 6000 };
+    const sc = { ...base(), cuts: [3000], objects: [phone] };
+    const rs = chooseRegions(groups(6000, 1000), sc, 'auto');
+    expect(intersects(rs[0]!, phone)).toBe(true); // 0–3 s: no phone yet
+    expect(intersects(rs[4]!, phone)).toBe(false);
+  });
+
+  it('saliency moves a caption when there is room, but never loses it on a busy frame', () => {
+    const before = chooseRegions(groups(6000), base(), 'auto')[0]!;
+    // A salient blob in the top part of the right-of-face region: trimming it keeps most of it.
+    const cols = 32, rows = 18;
+    const data = new Array<number>(cols * rows).fill(0);
+    for (let r = 2; r < 4; r++) for (let c = 22; c < 28; c++) data[r * cols + c] = 255;
+    const sc = { ...base(), saliency: [{ fromMs: 0, toMs: 6000, cols, rows, data }] };
+    const moved = chooseRegions(groups(6000), sc, 'auto')[0]!;
+    const blob = { x: 22 / cols, y: 2 / rows, w: 6 / cols, h: 2 / rows };
+    expect(intersects(before, blob)).toBe(true);
+    expect(intersects(moved, blob)).toBe(false);
+    // Everything salient: the caption is still placed, where it would have been.
+    const busy = { ...base(), saliency: [{ fromMs: 0, toMs: 6000, cols, rows, data: new Array<number>(cols * rows).fill(255) }] };
+    const kept = chooseRegions(groups(6000), busy, 'auto');
+    expect(kept).toHaveLength(groups(6000).length);
+    expect(kept[0]!.w * kept[0]!.h).toBeGreaterThan(0.1);
+    expect(intersects(kept[0]!, f)).toBe(false);
+  });
+
+  it('a screen filling much of the frame is avoided only when that keeps most of the region', () => {
+    const wall = obj(0.4, 0.0, 0.6, 0.5); // 0.30 of the frame
+    const rs = chooseRegions(groups(6000), { ...base(), objects: [wall] }, 'auto');
+    expect(rs[0]!.w * rs[0]!.h).toBeGreaterThan(0.1); // not squeezed into a sliver
+  });
+
+  it('keeps 9:16 captions inside the social safe area with objects around', () => {
+    const pf = face(0.35, 0.2, 0.3, 0.17);
+    const sc = { ...scene(PORTRAIT, 6000, () => [pf]), objects: [obj(0.1, 0.45, 0.2, 0.15)] };
+    const s = safeRect(true, SOCIAL_SAFE_AREA);
+    for (const r of chooseRegions(groups(6000), sc, 'auto', { safeArea: SOCIAL_SAFE_AREA })) {
+      expect(inside(r, s)).toBe(true);
+      expect(intersects(r, pf)).toBe(false);
+    }
+  });
+});
+
+describe('parseAvoid', () => {
+  it('reads lists, all and none; faces are always on', () => {
+    expect(parseAvoid('faces,text,objects,salient')).toEqual(AVOID_ALL);
+    expect(parseAvoid('all')).toEqual(AVOID_ALL);
+    expect(parseAvoid('none')).toEqual({ text: false, objects: false, salient: false });
+    expect(parseAvoid('faces')).toEqual({ text: false, objects: false, salient: false });
+    expect(parseAvoid(' Objects , text')).toEqual({ text: true, objects: true, salient: false });
+  });
+  it('rejects unknown names and empty values', () => {
+    expect(() => parseAvoid('faces,logos')).toThrow(/unknown "logos"/);
+    expect(() => parseAvoid('')).toThrow(/needs a value/);
   });
 });

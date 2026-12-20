@@ -1,4 +1,5 @@
 // OWNER: Vision team. Caption placement: one Region per CaptionGroup.
+import { salientBoxes } from './saliency.js';
 import { PORTRAIT_BODY_BOTTOM, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SafeArea, type SceneAnalysis } from '../core/types.js';
 export { PORTRAIT_BODY_BOTTOM } from '../core/types.js';
 
@@ -159,7 +160,43 @@ export interface Segment {
    * avoided only when that keeps most of the region (GLYPH_KEEP), else covered.
    */
   glyphs?: Box[];
+  /** Products and props in the shot (phones, bottles, screens): never covered, like text. */
+  objects?: Box[];
+  /** Eye-catching areas (saliency blobs, people excluded): avoided only when that keeps most of
+   *  the region, like glyphs. A soft cost: a caption is never lost over them. */
+  salient?: Box[];
 }
+
+/** What placement keeps clear of, besides faces (always on). Default: all on. */
+export interface AvoidSet {
+  text: boolean;
+  objects: boolean;
+  salient: boolean;
+}
+export const AVOID_ALL: AvoidSet = { text: true, objects: true, salient: true };
+
+/**
+ * `--avoid` value → AvoidSet: a comma list of faces, text, objects, salient (any order), "all", or
+ * "none" (= faces only: faces are always avoided, so "none" and "faces" mean the same).
+ */
+export function parseAvoid(v: string): AvoidSet {
+  const items = v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (items.length === 0) throw new Error('--avoid needs a value: faces,text,objects,salient, all or none');
+  if (items.length === 1 && items[0] === 'all') return { ...AVOID_ALL };
+  if (items.length === 1 && items[0] === 'none') return { text: false, objects: false, salient: false };
+  const known = new Set(['faces', 'text', 'objects', 'salient']);
+  const bad = items.filter((x) => !known.has(x));
+  if (bad.length) throw new Error(`--avoid: unknown "${bad.join('", "')}" (use faces, text, objects, salient, all or none)`);
+  return { text: items.includes('text'), objects: items.includes('objects'), salient: items.includes('salient') };
+}
+
+/**
+ * An object box bigger than this share of the frame (a wall screen filling the shot) is treated
+ * like a glyph (avoided only when that keeps most of the region): avoiding it outright would
+ * push captions to the frame's edges. The phone on a stand in clip4 is 0.10, the panel's stage
+ * screen 0.055.
+ */
+export const OBJECT_HARD_MAX_AREA = 0.15;
 
 /**
  * A detected text box is a glyph, not text, when it is narrower than this (width / height in
@@ -194,9 +231,11 @@ export interface AutoOptions {
   safeArea?: SafeArea;
   /** In a portrait social layout, allow a lower chest band when the primary region is too small. */
   bodyFallback?: boolean;
+  /** What to keep clear of besides faces. Default AVOID_ALL. */
+  avoid?: AvoidSet;
 }
 
-type AutoParams = Required<Omit<AutoOptions, 'safeArea' | 'bodyFallback'>>;
+type AutoParams = Required<Omit<AutoOptions, 'safeArea' | 'bodyFallback' | 'avoid'>>;
 
 const AUTO_DEFAULTS: AutoParams = {
   moveThreshold: 0.12,
@@ -208,6 +247,7 @@ const AUTO_DEFAULTS: AutoParams = {
 
 export function computeSegments(scene: SceneAnalysis, options: AutoOptions = {}): Segment[] {
   const o = { ...AUTO_DEFAULTS, ...options };
+  const avoid = options.avoid ?? AVOID_ALL;
   const end = Math.max(scene.video.durationMs, ...scene.faces.map((f) => f.tMs + 1), 1);
   const bounds = [0, ...scene.cuts.filter((c) => c > 0 && c < end).sort((a, b) => a - b), end];
   const segments: Segment[] = [];
@@ -217,13 +257,27 @@ export function computeSegments(scene: SceneAnalysis, options: AutoOptions = {})
     if (s1 <= s0) continue;
     const samples = scene.faces.filter((f) => f.tMs >= s0 && f.tMs < s1);
     for (const seg of segmentShot(samples, s0, s1, o)) {
-      const live = (scene.textRegions ?? []).filter((t) => t.fromMs < seg.endMs && t.toMs > seg.startMs);
+      const during = <T extends { fromMs: number; toMs: number }>(xs: T[] | undefined) =>
+        (xs ?? []).filter((t) => t.fromMs < seg.endMs && t.toMs > seg.startMs);
+      const live = avoid.text ? during(scene.textRegions) : [];
       const box = ({ x, y, w, h }: Box): Box => ({ x, y, w, h });
       const isLine = (t: Box) =>
         t.w * scene.video.width >= TEXT_LINE_MIN_ASPECT * t.h * scene.video.height || t.w * t.h >= GLYPH_MAX_AREA;
       const text = live.filter(isLine).map(box);
       const glyphs = live.filter((t) => !isLine(t)).map(box);
-      segments.push({ ...seg, ...(text.length ? { text } : {}), ...(glyphs.length ? { glyphs } : {}) });
+      const things = avoid.objects ? during(scene.objects).map(box) : [];
+      const objects = things.filter((b) => b.w * b.h <= OBJECT_HARD_MAX_AREA);
+      glyphs.push(...things.filter((b) => b.w * b.h > OBJECT_HARD_MAX_AREA));
+      // The saliency map of the shot this segment lies in (maps are per shot, segments split shots).
+      const map = avoid.salient ? (scene.saliency ?? []).find((m) => m.fromMs <= seg.startMs && m.toMs > seg.startMs) : undefined;
+      const salient = map ? salientBoxes(map).filter((b) => !objects.some((ob) => overlapsBox(b, ob))) : [];
+      segments.push({
+        ...seg,
+        ...(text.length ? { text } : {}),
+        ...(glyphs.length ? { glyphs } : {}),
+        ...(objects.length ? { objects } : {}),
+        ...(salient.length ? { salient } : {}),
+      });
     }
   }
   return segments;
@@ -311,6 +365,7 @@ const PAD = 0.02;
 
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.w + PAD && b.x - PAD < a.x + a.w && a.y < b.y + b.h + PAD && b.y - PAD < a.y + a.h;
+const overlapsBox = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**
  * Trims `r` so it no longer touches any obstacle, keeping the largest remaining piece
@@ -351,9 +406,10 @@ const W_PORTRAIT = 0.82;
 
 export function placeSegment(seg: Segment, portrait: boolean, area?: SafeArea): Placement {
   const candidates: Placement[] = [];
-  const keepOut = [...seg.others, ...(seg.text ?? [])]; // never covered
+  const keepOut = [...seg.others, ...(seg.text ?? []), ...(seg.objects ?? [])]; // never covered
   const obstacles = [...(seg.speakerExtent ? [seg.speakerExtent] : []), ...keepOut];
-  const glyphs = seg.glyphs ?? [];
+  // Glyphs, very big objects and salient areas: avoided only when that keeps most of the region.
+  const glyphs = [...(seg.glyphs ?? []), ...(seg.salient ?? [])];
 
   if (portrait) {
     const s = safeRect(true, area);
@@ -514,7 +570,7 @@ function portraitBodyRegion(seg: Segment, faces: Box[], safe: Safe): Region | un
   const bottom = PORTRAIT_BODY_BOTTOM - 0.012;
   if (bottom - top < 0.075) return undefined;
   const body = region(safe.l + 0.012, top, safe.r - safe.l - 0.024, bottom - top, 'center', 'top');
-  return avoidBoxes(body, [...faces, ...(seg.text ?? []), ...(seg.glyphs ?? [])], 0.40, 0.075) ?? undefined;
+  return avoidBoxes(body, [...faces, ...(seg.text ?? []), ...(seg.glyphs ?? []), ...(seg.objects ?? [])], 0.40, 0.075) ?? undefined;
 }
 
 /** A spoken caption may occupy more than one shot, but every visual layout belongs to one
@@ -557,7 +613,7 @@ export function planCaptionPlacement(
       const safe = safeRect(portrait, options.safeArea);
       const wholeFrame = region(safe.l, safe.t, safe.r - safe.l, safe.b - safe.t, 'center', 'middle');
       const finalRegion = avoidBoxes(fallback, faces, 0.08, 0.06) ??
-        avoidBoxes(wholeFrame, [...faces, ...(seg.text ?? [])], 0.08, 0.06) ?? fallback;
+        avoidBoxes(wholeFrame, [...faces, ...(seg.text ?? []), ...(seg.objects ?? [])], 0.08, 0.06) ?? fallback;
       const bodyRegion = portrait && options.bodyFallback ? portraitBodyRegion(seg, faces, safe) : undefined;
       slices.push({ group: slice, sourceIndex, region: finalRegion, faces, ...(bodyRegion ? { bodyRegion } : {}) });
     });

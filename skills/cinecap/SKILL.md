@@ -165,6 +165,7 @@ readable, face-clear caption. Never approve a face collision to make text bigger
 | `-l fr` | Spoken language, if detection is wrong (French gets French punctuation and guillemets) |
 | `-m large-v3-turbo` | Bigger, more accurate speech model; a one-time download of about 1.6 GB, so ask the user first |
 | `--safe-area social`, `--safe-area none` | Enforce the strict social margins or disable reserved app UI bands; the portrait default can use the lower chest fallback |
+| `--avoid text,objects` | What captions keep clear of besides faces (always): text, objects, salient (default all), or `none` |
 | `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
 
 ## Rules

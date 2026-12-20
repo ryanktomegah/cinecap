@@ -86,6 +86,42 @@ third. New captions must never be drawn over it.
   `src/vision/devtools/text-debug.ts` (probability-map overlay, lines and blocks) and the cyan
   boxes in `debug-run.ts`.
 
+### Objects and saliency (`--avoid text,objects,salient`)
+Captions keep clear of products and props, not only faces and text.
+* **Objects (hard avoid).** NanoDet-Plus-m 416 (`assets/models/object_detection_nanodet_2022nov.onnx`,
+  3.8 MB, sha256 `4b82da99…720186`, opencv_zoo, **Apache-2.0**, `.LICENSE` beside it; env
+  `CINECAP_NANODET_MODEL`). Pre/post-processing written from opencv_zoo's `nanodet.py`: letterbox
+  to 416, BGR (v − mean) / std, 3 strides (8, 16, 32) of class probabilities + 4 × 8-bin box
+  distributions (softmax expectation × stride around the cell centre), class-agnostic NMS 0.6.
+  Every **1 s** on the face-pass frames, beside the stream (≈ 7–19 ms per frame).
+  Kept: props (phone, bottle, cup, laptop, tv/screen, book, clock, vase, …). Dropped: people (the
+  face and matte rules own them), room furniture (couch, bed, table, sink, …), vehicles, animals,
+  chairs over 1 % of the frame, books when 3+ are in one frame (a shelf). Per shot, same-class
+  boxes overlapping across keyframes are one object, kept when seen in ≥ 34 % of the shot's
+  keyframes *and* peaking ≥ 0.4 (keyframe threshold 0.3); its region is the union over the shot,
+  so a caption never jumps. Placement treats it like burned-in text (never covered, PAD 0.02);
+  an object over 15 % of the frame (a wall screen) is treated like a glyph instead (avoided only
+  when that keeps 75 % of the region). `SceneAnalysis.objects`; `Timeline.obstacles` records the
+  objects and text regions placement used (diagnostics only).
+* **Saliency (soft cost).** U²-Net-p (`assets/models/saliency_u2netp.onnx`, 4.6 MB, sha256
+  `309c8469…4ddd8`, **Apache-2.0**; env `CINECAP_U2NET_MODEL`), 320×320 RGB, ImageNet mean/std,
+  first output min-max normalised. ≈ 200 ms a run, so it runs on keyframes only: 300 ms after the
+  picture changes a lot (a new shot) and every 6 s within a long shot, in the background. People
+  (NanoDet person ≥ 0.45) and faces are cut out of the map (the speaker is always the most salient
+  thing); the rest is rescaled to its own maximum, or zeroed if that is under 0.1 (nothing else
+  stands out). Pooled to a 32-cell grid per shot (`SceneAnalysis.saliency`). Blobs ≥ 0.5 become
+  glyph-like soft obstacles: avoided only when the region keeps 75 % of its area, else covered,
+  so a busy frame never loses a caption.
+* `--avoid` (CLI) / `CaptionJob.avoid` / `AutoOptions.avoid`: `faces,text,objects,salient` (default
+  all), `none` = faces only. Faces are always avoided. A detector that is off is not run.
+* Evidence (clip4, the phone on a stand): the phone is found in the whole 27 s shot (as "tv",
+  peak 0.53) and recorded; no caption moved, because auto placement already put them left of the
+  speaker, clear of it. Cost: analyzeScene 8.2 → 9.9 s cold on clip4 (+1.7 s, budget 3 s).
+* Limits: COCO has no microphone class, so the podcast's branded mic is not an object (its "E"
+  flag is still a glyph via text detection; the corner "E" logo is found as "clock"). Saliency on
+  talking-head footage is weak once people are cut out: on the three clips it found almost no
+  blobs, so in practice it rarely moves a caption.
+
 ### Scene cuts
 ffmpeg's `scene` score on a 160 px-wide decode, threshold **0.3**. Whip-pans and flashes trigger
 bursts, so a **100 ms minimum shot length** keeps only the first cut of a burst and drops cuts within
@@ -672,6 +708,8 @@ the scene JSON, region plan JSON, debug JPEG and timings.
 | YuNet `face_detection_yunet_2023mar.onnx` | MIT (© 2020 Shiqi Yu) | opencv/opencv_zoo |
 | PP-OCRv3 detector `text_detection_ppocrv3_2023may.onnx` | Apache-2.0 (© PaddlePaddle authors) | opencv/opencv_zoo `models/text_detection_ppocr` (PaddleOCR export) |
 | MODNet `modnet_photographic_portrait_matting.onnx` | Apache-2.0 for code and weights since 2022-01-28 (MODNet authors, Ke et al.) | github.com/ZHKKKe/MODNet; bytes from huggingface.co/Xenova/modnet @ `fa2fa54` (identical to the official export) |
+| NanoDet-Plus-m 416 `object_detection_nanodet_2022nov.onnx` | Apache-2.0 | opencv/opencv_zoo `models/object_detection_nanodet` |
+| U²-Net-p `saliency_u2netp.onnx` | Apache-2.0 (© Xuebin Qin) | xuebinqin/U-2-Net |
 | onnxruntime-node | MIT | npm |
 | @napi-rs/canvas (debug JPEGs only) | MIT | npm |
 | OKLab matrices | public domain / MIT (Björn Ottosson) | bottosson.github.io/posts/oklab |
