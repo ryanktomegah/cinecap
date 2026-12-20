@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOCIAL_SAFE_AREA, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SceneAnalysis } from '../core/types.js';
-import { AVOID_ALL, avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, parseAvoid, planAuto, planCaptionPlacement, PORTRAIT_BODY_BOTTOM, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
+import { AVOID_ALL, avoidBoxes, blockZone, BRIGHT_OK, buildTracks, chooseRegions, LANDSCAPE_SAFE, parseAvoid, planAuto, planCaptionPlacement, PORTRAIT_BODY_BOTTOM, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
 
 const PORTRAIT = { w: 1080, h: 1920 };
 const LANDSCAPE = { w: 1920, h: 1080 };
@@ -383,7 +383,7 @@ describe('auto — objects and saliency (--avoid)', () => {
       expect(intersects(r, f)).toBe(false);
     }
     // Switched off: placed as before.
-    const off = chooseRegions(groups(6000), sc, 'auto', { avoid: { text: true, objects: false, salient: true } })[0]!;
+    const off = chooseRegions(groups(6000), sc, 'auto', { avoid: { text: true, objects: false, salient: true, bright: true } })[0]!;
     expect(off).toEqual(before);
   });
 
@@ -433,14 +433,65 @@ describe('auto — objects and saliency (--avoid)', () => {
 
 describe('parseAvoid', () => {
   it('reads lists, all and none; faces are always on', () => {
-    expect(parseAvoid('faces,text,objects,salient')).toEqual(AVOID_ALL);
+    expect(parseAvoid('faces,text,objects,salient,bright')).toEqual(AVOID_ALL);
     expect(parseAvoid('all')).toEqual(AVOID_ALL);
-    expect(parseAvoid('none')).toEqual({ text: false, objects: false, salient: false });
-    expect(parseAvoid('faces')).toEqual({ text: false, objects: false, salient: false });
-    expect(parseAvoid(' Objects , text')).toEqual({ text: true, objects: true, salient: false });
+    expect(parseAvoid('none')).toEqual({ text: false, objects: false, salient: false, bright: false });
+    expect(parseAvoid('faces')).toEqual({ text: false, objects: false, salient: false, bright: false });
+    expect(parseAvoid(' Objects , text')).toEqual({ text: true, objects: true, salient: false, bright: false });
   });
   it('rejects unknown names and empty values', () => {
     expect(() => parseAvoid('faces,logos')).toThrow(/unknown "logos"/);
     expect(() => parseAvoid('')).toThrow(/needs a value/);
+  });
+});
+
+describe('auto — space awareness for contrast (bright backgrounds)', () => {
+  // Jensen-like: speaker on the right, bright windows across the top, dark room below.
+  const f = face(0.58, 0.12, 0.14, 0.26);
+  const map = (cell: (row: number, col: number) => number) => {
+    const cols = 32;
+    const rows = 18;
+    const data: number[] = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) data.push(cell(r, c));
+    return { fromMs: 0, toMs: 4000, cols, rows, data };
+  };
+  const meanOf = (m: ReturnType<typeof map>, b: Box) => {
+    let s = 0;
+    let n = 0;
+    for (let r = 0; r < m.rows; r++)
+      for (let c = 0; c < m.cols; c++) {
+        const cy = (r + 0.5) / m.rows;
+        const cx = (c + 0.5) / m.cols;
+        if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) (s += m.data[r * m.cols + c]!), n++;
+      }
+    return s / n / 255;
+  };
+  const withMap = (m: ReturnType<typeof map>, baseColor = '#f5f5f5') => ({ ...scene(LANDSCAPE, 4000, () => [f]), baseColor, brightness: [m] });
+
+  it('moves white captions off bright windows to the darker part beside the speaker', () => {
+    const m = map((r) => (r < 9 ? 245 : 50));
+    const plain = chooseRegions(groups(4000), scene(LANDSCAPE, 4000, () => [f]), 'auto')[0]!;
+    const r = chooseRegions(groups(4000), withMap(m), 'auto')[0]!;
+    expect(meanOf(m, blockZone(plain))).toBeGreaterThan(BRIGHT_OK);
+    expect(meanOf(m, blockZone(r))).toBeLessThan(meanOf(m, blockZone(plain)) - 0.12);
+    expect(r.x + r.w).toBeLessThanOrEqual(f.x); // still beside the speaker, never on the face
+    const seg = planAuto(withMap(m))[0]!;
+    expect(seg.rule).toMatch(/\+darker$/);
+  });
+
+  it('keeps the usual spot when the background is already dark, or bright everywhere', () => {
+    const plain = chooseRegions(groups(4000), scene(LANDSCAPE, 4000, () => [f]), 'auto')[0]!;
+    expect(chooseRegions(groups(4000), withMap(map(() => 40)), 'auto')[0]).toEqual(plain);
+    expect(chooseRegions(groups(4000), withMap(map(() => 235)), 'auto')[0]).toEqual(plain);
+  });
+
+  it('dark ink prefers the light part; --avoid without bright ignores brightness', () => {
+    const m = map((r) => (r < 9 ? 30 : 230)); // dark top, light bottom
+    const dark = chooseRegions(groups(4000), withMap(m, '#151515'), 'auto')[0]!;
+    const plain = chooseRegions(groups(4000), scene(LANDSCAPE, 4000, () => [f]), 'auto')[0]!;
+    expect(meanOf(m, blockZone(dark))).toBeGreaterThan(meanOf(m, blockZone(plain)) + 0.12);
+    const flipped = map((r) => (r < 9 ? 240 : 50));
+    const off = chooseRegions(groups(4000), withMap(flipped), 'auto', { avoid: { ...AVOID_ALL, bright: false } })[0]!;
+    expect(off).toEqual(plain);
   });
 });

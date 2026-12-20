@@ -8,6 +8,7 @@ import type { FaceSample, SceneAnalysis, Swatch } from '../core/types.js';
 import { clustersToSwatches, deriveCaptionColors, hexToOklab, kmeansOklab, PixelSampler, statsFromClusters, type Cluster } from './color.js';
 import { detectCuts } from './cuts.js';
 import { ObjectDetector, obstaclesOf, trackObjects, type ObjectSample } from './objects.js';
+import { brightnessCells, brightnessPerShot, type BrightnessSample } from './brightness.js';
 import { gridSize, lumaThumb, poolMap, rescaleGrid, SaliencyModel, saliencyPerShot, thumbDiff, U2NET_INPUT, type SaliencySample } from './saliency.js';
 import { sampleFrames } from './frames.js';
 import { probeVideo } from './probe.js';
@@ -15,7 +16,7 @@ import { TextDetector, trackTextRegions, type TextSample } from './textdet.js';
 import { FaceDetector } from './yunet.js';
 
 /** Bump when any algorithm or threshold changes so stale cache entries are ignored. */
-export const CACHE_VERSION = 8;
+export const CACHE_VERSION = 9;
 
 /** Reason string of the most recent uncached colour derivation (debug tooling only). */
 export let lastColorReason = '';
@@ -167,6 +168,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
   const paletteIdx = spreadIndices(expected, paletteFrames);
   const pixels = new PixelSampler();
   const faces: FaceSample[] = [];
+  const brightSamples: BrightnessSample[] = [];
   try {
     for await (const f of sampleFrames(video, { intervalMs: faceEveryMs, causal: true })) {
       faces.push({ tMs: f.tMs, faces: await detector.detect(f.data, f.width, f.height) });
@@ -174,6 +176,9 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
         textSamples.push({ tMs: f.tMs, blocks: await textDet.detect(f.data, f.width, f.height) });
       }
       if (paletteIdx.has(f.index)) pixels.add(f.data, f.width, f.height);
+      if (f.index % textStride === 0) {
+        brightSamples.push({ tMs: f.tMs, ...grid, data: brightnessCells(f.data, f.width, f.height, grid.cols, grid.rows) });
+      }
       if (objDet && keyOpts.detectObjects && f.index % objStride === 0) {
         const { data, width, height, tMs } = f;
         objChain = objChain.then(async () => objSamples.push({ tMs, objects: obstaclesOf(await objDet.detect(data, width, height)) }));
@@ -216,6 +221,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
   const result: SceneAnalysis = { video, faces, cuts, palette, baseColor, accentColor };
   if (textDet) result.textRegions = trackTextRegions(textSamples, { intervalMs: textStride * faceEveryMs });
   if (keyOpts.detectObjects) result.objects = trackObjects(objSamples.sort((a, b) => a.tMs - b.tMs), cuts, video.durationMs);
+  result.brightness = brightnessPerShot(brightSamples, cuts, video.durationMs);
   if (salModel) result.saliency = saliencyPerShot(salSamples, cuts, video.durationMs);
   if (cacheFile) {
     try {

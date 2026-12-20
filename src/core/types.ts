@@ -151,8 +151,22 @@ export interface SaliencyMap {
   data: number[];
 }
 
+/**
+ * How bright each part of a shot is (p90 luma 0..255 per cell, p75 over the shot, row-major
+ * cols × rows). Light captions prefer the darker parts, dark captions the lighter ones.
+ */
+export interface BrightnessMap {
+  fromMs: number;
+  toMs: number;
+  cols: number;
+  rows: number;
+  data: number[];
+}
+
 export interface SceneAnalysis {
   video: VideoInfo;
+  /** Brightness per shot. Optional (absent = not analysed). */
+  brightness?: BrightnessMap[];
   /** Burned-in text found in the footage. Optional (absent = not analysed). */
   textRegions?: TextRegion[];
   /** Products and props per shot. Optional (absent = not analysed). */
