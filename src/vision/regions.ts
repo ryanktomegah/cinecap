@@ -1,7 +1,6 @@
 // OWNER: Vision team. Caption placement: one Region per CaptionGroup.
 import { salientBoxes } from './saliency.js';
-import { meanBrightness } from './brightness.js';
-import { PORTRAIT_BODY_BOTTOM, type Box, type BrightnessMap, type CaptionGroup, type Face, type PositionPreset, type Region, type SafeArea, type SceneAnalysis } from '../core/types.js';
+import { PORTRAIT_BODY_BOTTOM, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SafeArea, type SceneAnalysis } from '../core/types.js';
 export { PORTRAIT_BODY_BOTTOM } from '../core/types.js';
 
 // ───────────────────────────── Safe areas & presets ─────────────────────────────
@@ -166,10 +165,6 @@ export interface Segment {
   /** Eye-catching areas (saliency blobs, people excluded): avoided only when that keeps most of
    *  the region, like glyphs. A soft cost: a caption is never lost over them. */
   salient?: Box[];
-  /** How bright the shot is where: light captions prefer its darker parts (dark ones, lighter). */
-  bright?: BrightnessMap;
-  /** The caption ink is dark (prefer light backgrounds instead). */
-  inkDark?: boolean;
 }
 
 /** What placement keeps clear of, besides faces (always on). Default: all on. */
@@ -177,10 +172,8 @@ export interface AvoidSet {
   text: boolean;
   objects: boolean;
   salient: boolean;
-  /** Backgrounds the caption ink cannot stand out on (bright windows behind white text). */
-  bright: boolean;
 }
-export const AVOID_ALL: AvoidSet = { text: true, objects: true, salient: true, bright: true };
+export const AVOID_ALL: AvoidSet = { text: true, objects: true, salient: true };
 
 /**
  * `--avoid` value → AvoidSet: a comma list of faces, text, objects, salient (any order), "all", or
@@ -188,13 +181,13 @@ export const AVOID_ALL: AvoidSet = { text: true, objects: true, salient: true, b
  */
 export function parseAvoid(v: string): AvoidSet {
   const items = v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  if (items.length === 0) throw new Error('--avoid needs a value: faces,text,objects,salient,bright, all or none');
+  if (items.length === 0) throw new Error('--avoid needs a value: faces,text,objects,salient, all or none');
   if (items.length === 1 && items[0] === 'all') return { ...AVOID_ALL };
-  if (items.length === 1 && items[0] === 'none') return { text: false, objects: false, salient: false, bright: false };
-  const known = new Set(['faces', 'text', 'objects', 'salient', 'bright']);
+  if (items.length === 1 && items[0] === 'none') return { text: false, objects: false, salient: false };
+  const known = new Set(['faces', 'text', 'objects', 'salient']);
   const bad = items.filter((x) => !known.has(x));
-  if (bad.length) throw new Error(`--avoid: unknown "${bad.join('", "')}" (use faces, text, objects, salient, bright, all or none)`);
-  return { text: items.includes('text'), objects: items.includes('objects'), salient: items.includes('salient'), bright: items.includes('bright') };
+  if (bad.length) throw new Error(`--avoid: unknown "${bad.join('", "')}" (use faces, text, objects, salient, all or none)`);
+  return { text: items.includes('text'), objects: items.includes('objects'), salient: items.includes('salient') };
 }
 
 /**
@@ -255,7 +248,6 @@ const AUTO_DEFAULTS: AutoParams = {
 export function computeSegments(scene: SceneAnalysis, options: AutoOptions = {}): Segment[] {
   const o = { ...AUTO_DEFAULTS, ...options };
   const avoid = options.avoid ?? AVOID_ALL;
-  const inkDark = hexLuma(scene.baseColor) < 0.45;
   const end = Math.max(scene.video.durationMs, ...scene.faces.map((f) => f.tMs + 1), 1);
   const bounds = [0, ...scene.cuts.filter((c) => c > 0 && c < end).sort((a, b) => a - b), end];
   const segments: Segment[] = [];
@@ -279,10 +271,8 @@ export function computeSegments(scene: SceneAnalysis, options: AutoOptions = {})
       // The saliency map of the shot this segment lies in (maps are per shot, segments split shots).
       const map = avoid.salient ? (scene.saliency ?? []).find((m) => m.fromMs <= seg.startMs && m.toMs > seg.startMs) : undefined;
       const salient = map ? salientBoxes(map).filter((b) => !objects.some((ob) => overlapsBox(b, ob))) : [];
-      const bright = avoid.bright ? (scene.brightness ?? []).find((m) => m.fromMs <= seg.startMs && m.toMs > seg.startMs) : undefined;
       segments.push({
         ...seg,
-        ...(bright ? { bright, inkDark } : {}),
         ...(text.length ? { text } : {}),
         ...(glyphs.length ? { glyphs } : {}),
         ...(objects.length ? { objects } : {}),
@@ -515,24 +505,9 @@ export function placeSegment(seg: Segment, portrait: boolean, area?: SafeArea): 
     if (clear && area2(clear) >= GLYPH_KEEP * area2(base)) return clear;
     return farEnd(base, glyphs);
   };
-  const valid: Array<{ p: Placement; rank: number; base: Region }> = [];
-  candidates.forEach((c, rank) => {
+  for (const c of candidates) {
     const r = avoid(c.region, obstacles, minH);
-    if (r) valid.push({ p: { region: r, rule: c.rule }, rank, base: c.region });
-  });
-  if (valid.length) {
-    if (!seg.bright) return valid[0]!.p;
-    const s = safeRect(portrait, area);
-    // Landscape side columns can also slide up or down beside the speaker (they stay beside it).
-    const shift = (base: Region, dy: number) => {
-      const y = clamp(base.y + dy, s.t, s.b - base.h);
-      return y === base.y ? null : avoid({ ...base, y: r4(y) }, obstacles, minH);
-    };
-    return darkestPlacement(valid, seg.bright, !!seg.inkDark, (v) =>
-      !portrait && v.p.rule.startsWith('landscape-beside')
-        ? [-0.15, -0.1, -0.05, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3].map((dy) => shift(v.base, dy)).filter((r): r is Region => !!r)
-        : [],
-    );
+    if (r) return { region: r, rule: c.rule };
   }
   // Nothing clears every face (crowded frame): accept the first candidate, avoiding only
   // non-speaker faces and burned-in text (the speaker may be overlapped as a last resort).
@@ -546,69 +521,6 @@ export function placeSegment(seg: Segment, portrait: boolean, area?: SafeArea): 
     if (r) return { region: r, rule: `fallback-${p}` };
   }
   return candidates[0] ?? { region: presetRegion('bottom', portrait, area), rule: 'fallback' };
-}
-
-/** Below this (0..1, the cells' p90 luma) the caption ink already stands out: nothing changes.
- *  Calibrated: approved placements over window blinds scored 0.50–0.67; blown-out windows 0.73–0.86. */
-export const BRIGHT_OK = 0.7;
-/** A darker option must be at least this much darker to be worth a different spot. */
-export const BRIGHT_GAIN = 0.12;
-
-/** Rec. 709 luma (0..1, encoded) of a #rrggbb colour; unknown = light. */
-function hexLuma(hex: string | undefined): number {
-  const m = /^#?([0-9a-f]{6})/i.exec(hex ?? '');
-  if (!m) return 1;
-  const n = parseInt(m[1]!, 16);
-  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-}
-
-/** The part of a region a block actually covers: it hugs the anchored end, about half the height. */
-export function blockZone(r: Region): Box {
-  const h = Math.min(r.h, Math.max(0.16, 0.5 * r.h));
-  const y = r.vAlign === 'top' ? r.y : r.vAlign === 'bottom' ? r.y + r.h - h : r.y + (r.h - h) / 2;
-  return { x: r.x, y, w: r.w, h };
-}
-
-/**
- * Space awareness for contrast: the first valid candidate stays unless the caption would sit on a
- * background its ink cannot stand out on (BRIGHT_OK) and a clearly darker option exists
- * (BRIGHT_GAIN): the same region anchored at its darker end, the side column slid beside the
- * speaker, or a later candidate. Earlier candidates win ties (rank penalty), so a caption only
- * moves when the gain is real, and a shot that is bright everywhere keeps its usual spot.
- */
-export function darkestPlacement<V extends { p: Placement; rank: number; base: Region }>(
-  valid: V[],
-  map: BrightnessMap,
-  inkDark: boolean,
-  extra: (v: V) => Region[] = () => [],
-): Placement {
-  const score = (r: Region) => {
-    const b = meanBrightness(map, blockZone(r));
-    return inkDark ? 1 - b : b;
-  };
-  const first = valid[0]!.p;
-  const s0 = score(first.region);
-  if (s0 <= BRIGHT_OK) return first;
-  let best = first;
-  let bestCost = s0;
-  for (const v of valid) {
-    const options: Region[] = [v.p.region, ...extra(v)];
-    for (const r of [...options]) {
-      if (r.h >= 0.3) for (const a of ['top', 'bottom', 'middle'] as const) if (a !== r.vAlign) options.push({ ...r, vAlign: a });
-    }
-    for (const r of options) {
-      // Another candidate is a different kind of spot (a lower third over the speaker's body, whose
-      // dark clothes are not free space): it must win by a lot. Sliding or re-anchoring the same
-      // spot is cheap.
-      const cost = score(r) + 0.15 * v.rank + (r === v.p.region ? 0 : 0.02);
-      if (cost < bestCost) {
-        bestCost = cost;
-        best = { region: r, rule: v.p.rule };
-      }
-    }
-  }
-  if (best === first || score(best.region) > s0 - BRIGHT_GAIN) return first;
-  return { region: best.region, rule: `${best.rule}+darker` };
 }
 
 const sameRegion = (a: Region, b: Region, tol = 0.03) =>
