@@ -709,3 +709,19 @@ it('keeps the animated stack ink inside the explicit portrait social area', () =
     expect(outside).toBeLessThan(2);
   }
 });
+
+describe('style.minText (smallest ordinary word, share of the short side)', () => {
+  it('lifts small ordinary words to the floor, key keeps its ratio; unset changes nothing', () => {
+    const spec = 'a:m large:k language:n model:n';
+    const plain = one(spec, { sc: LANDSCAPE });
+    const floored = one(spec, { sc: LANDSCAPE, style: { minText: 0.06 } });
+    const small = (gr: LaidOutGroup) => Math.min(...gr.words.filter((w) => w.tier !== 'key').map((w) => w.fontSizePx));
+    const keyOf = (gr: LaidOutGroup) => gr.words.find((w) => w.tier === 'key')!.fontSizePx;
+    expect(small(plain)).toBeLessThan(0.06 * 1080);
+    expect(small(floored)).toBeGreaterThanOrEqual(0.06 * 1080 - 0.5);
+    expect(keyOf(floored) / small(floored)).toBeCloseTo(keyOf(plain) / small(plain), 1);
+    // Already above the floor: identical.
+    const big = one(spec, { sc: LANDSCAPE, style: { minText: 0.01 } });
+    expect(big.words.map((w) => w.fontSizePx)).toEqual(plain.words.map((w) => w.fontSizePx));
+  });
+});

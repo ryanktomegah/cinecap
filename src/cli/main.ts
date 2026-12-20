@@ -24,6 +24,12 @@ const hex = (v: string) => {
   if (!/^#?[0-9a-f]{6}$/i.test(v)) throw new InvalidArgumentError('expected a hex colour like #F5C542');
   return v.startsWith('#') ? v : `#${v}`;
 };
+/** --accent: a hex colour or a common name. */
+const ACCENT_NAMES: Record<string, string> = {
+  yellow: '#FFD43B', white: '#FFFFFF', orange: '#FF9F1C', red: '#FF4D4D', pink: '#FF7AC6',
+  green: '#4ADE80', blue: '#60A5FA', cyan: '#67E5FD', purple: '#B794F6',
+};
+const accentColour = (v: string) => ACCENT_NAMES[v.trim().toLowerCase()] ?? hex(v.trim());
 const collect = (v: string, prev: string[]) => [...prev, v];
 /** --fix: checked as it is read so a typo fails before any slow work. */
 const collectFix = (v: string, prev: string[]) => {
@@ -109,6 +115,7 @@ program
   .option('--font2 <family>', 'font for key words')
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
+  .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
   .option('--uppercase', 'upper-case all words')
   .option('--ghost', 'show upcoming words dim before they are spoken')
@@ -157,6 +164,7 @@ program
     if (o.font2) style.font2 = o.font2;
     if (o.color) style.colorOverride = o.color;
     if (o.accent === false) style.accentKeyWords = false;
+    if (typeof o.accent === 'string') style.accentOverride = o.accent;
     if (o.ghost) style.upcoming = 'ghost';
     if (o.align) style.lineAlign = o.align;
     if (o.uppercase) style.uppercase = true;

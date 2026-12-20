@@ -88,6 +88,9 @@ export const PRESETS: Record<string, Preset> = {
       typeScale: { minor: { size: 1, weight: 600 }, normal: { size: 1, weight: 600 }, key: { size: 1.6, weight: 400 } },
       keyDecoration: 'box',
       upcoming: 'ghost',
+      // Coming words barely there (3 %), fully lit when spoken: no shadow work to keep them legible.
+      ghostOpacity: 0.03,
+      minText: 0.06,
       lineHeight: 1.13,
       lineAlign: 'center',
       animation: 'fade',
@@ -116,8 +119,8 @@ export const PRESETS: Record<string, Preset> = {
       director: 'on',
       depth: 'auto',
     },
-    portrait: { baseSize: 0.086 },
-    landscape: { baseSize: 0.045 },
+    portrait: { baseSize: 0.086, minText: 0.05 },
+    landscape: { baseSize: 0.045, minText: 0.06 },
     grouping: LONG_GROUPS,
     treatments: {
       punch: { typeScale: key(3.4, 900) },
@@ -132,6 +135,8 @@ export const PRESETS: Record<string, Preset> = {
       ...CINEMATIC,
       typeScale: { minor: { size: 1, weight: 400 }, normal: { size: 1, weight: 400 }, key: { size: 1, weight: 700 } },
       upcoming: 'ghost',
+      ghostOpacity: 0.03,
+      minText: 0.06,
       lineHeight: 1.02,
       lineAlign: 'center',
       animation: 'float',
@@ -148,25 +153,25 @@ export const PRESETS: Record<string, Preset> = {
   },
   documentary: {
     description: 'Montserrat, mixed sizes, words pop in as spoken, accent colour from the footage.',
-    style: { font1: 'Montserrat', font2: null, animation: 'pop' },
+    style: { font1: 'Montserrat', font2: null, animation: 'pop', minText: 0.06 },
   },
   film: {
     description: 'Serif italic key words that settle in from a soft blur, like a film title.',
-    style: { font1: 'Montserrat', font2: 'Playfair Display', animation: 'cinematic' },
+    style: { font1: 'Montserrat', font2: 'Playfair Display', animation: 'cinematic', minText: 0.06 },
   },
   punch: {
-    description: 'Condensed capitals with an outline; loud short-form energy.',
+    description: 'Condensed capitals; loud short-form energy.',
     style: {
       font1: 'Anton',
       font2: null,
       uppercase: true,
       animation: 'pop',
-      stroke: { enabled: true, color: '#000000', width: 3 },
+      minText: 0.06,
     },
   },
   karaoke: {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',
-    style: { font1: 'Poppins', font2: null, animation: 'highlight' },
+    style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06 },
   },
 };
 

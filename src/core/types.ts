@@ -253,6 +253,10 @@ export interface StyleOptions {
   upcoming?: 'hidden' | 'ghost';
   /** Opacity of ghost words. [0.35] */
   ghostOpacity?: number;
+  /** Smallest starting size of ordinary words, as a share of the frame's short side (unset = none). */
+  minText?: number;
+  /** Key-word / highlight colour chosen by the user; replaces the one picked from the footage. */
+  accentOverride?: string;
   /** Key-word treatment. ['none'] */
   keyDecoration?: KeyDecoration;
   /** Upper-case key words only. [false] */

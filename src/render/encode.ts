@@ -74,8 +74,8 @@ export interface EncodeOptions {
   /**
    * Readability floor for dim (ghost) words (contrast.ts): the source under each word is sampled
    * (one low-resolution ffmpeg pass); a dim word that would fall under 3:1 gets a higher dim
-   * opacity and, only if still short, a glyph-hugging soft shadow. Default true; false draws them
-   * as before.
+   * opacity and, only if still short, a glyph-hugging soft shadow. Default false (founder: the
+   * dark glow it draws reads as ugly; dim words stay faint instead).
    */
   ghostFloor?: boolean;
   /** Receives the ghost readability plan (groups it changes) before the frames are drawn. */
@@ -511,7 +511,7 @@ async function renderFrames(
       : false;
 
   let ghost: GhostPlan | null = null;
-  if (opts.ghostFloor !== false && wantsGhost(timeline)) {
+  if (opts.ghostFloor === true && wantsGhost(timeline)) {
     // Read the source as the burn does (overlays are not probed above: probe for this only).
     let sampleMatrix = inMatrix;
     if (opts.mode !== 'burn') {

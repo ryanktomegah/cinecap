@@ -122,6 +122,7 @@ Text behind the speaker costs about 8 s of computing per second of caption that 
 | `--ghost` | show upcoming words dim before they are spoken |
 | `--font1`, `--font2`, `--font-file` | fonts for normal and key words; register your own TTF/OTF |
 | `--color`, `--no-accent` | one fixed colour, or no accent on key words |
+| `--accent yellow` | key-word and highlight colour (hex or a name) instead of the one picked from the footage |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
 | `--uniform`, `--single-line`, `--uppercase`, `--scale` | layout controls |
 | `--min-words`, `--max-words` | caption length |

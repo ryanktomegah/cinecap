@@ -37,6 +37,8 @@ export interface PreviewOptions {
   title?: string;
   /** Person mattes for depth; else opened from timeline.mattes (vision). Not closed here. */
   mattes?: MatteSource;
+  /** Plan the dim-word readability floor (off by default, as in renderVideo). */
+  ghostFloor?: boolean;
   /** ffmpeg binary, to sample the background for the dim-word readability floor. */
   ffmpegPath?: string;
 }
@@ -267,7 +269,7 @@ export async function writePreview(timeline: Timeline, outDir: string, opts: Pre
   // Dim-word readability floor, planned as renderVideo does, for every word (the page's ghost
   // toggle can turn dim words on for any look). Best effort: without it the page draws them plain.
   let ghost: GhostPlan | null = null;
-  try {
+  if (opts.ghostFloor === true) try {
     ghost = planGhostContrast(timeline, await sampleBackdrop(opts.ffmpegPath ?? defaultFfmpeg(), timeline.video.path, timeline), { createCanvas });
   } catch (e) {
     console.warn(`[cinecap preview] dim-word readability floor skipped: ${e instanceof Error ? e.message : String(e)}`);

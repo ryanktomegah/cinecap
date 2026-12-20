@@ -729,7 +729,7 @@ function readableArrangement(p: Prepared, arr: Arrangement, video: Pick<VideoInf
     return best;
   };
   const floor = readableFloor(video);
-  const want = Math.min(floor.minShare * short, unshrunk);
+  const want = Math.min(Math.max(floor.minShare, p.minText) * short, unshrunk);
   if (lead({ units, arr }) >= want - 0.05) return { units, arr };
   const first = search(want, kFor(floor.keyOverSmall));
   if (first) return first;
@@ -737,7 +737,7 @@ function readableArrangement(p: Prepared, arr: Arrangement, video: Pick<VideoInf
     // A thin region cannot hold the portrait floor and a 2× key: keep the key dominant if the
     // lead-ins still reach the base floor, else fall back to the base rule (never below it).
     const dominant = at(kFor(floor.keyOverSmall));
-    const baseWant = Math.min(READABLE.minShare * short, unshrunk);
+    const baseWant = Math.min(Math.max(READABLE.minShare, p.minText) * short, unshrunk);
     if (lead(dominant) >= baseWant - 0.05) return dominant;
     const fallback = search(baseWant, kFor(READABLE.keyOverSmall));
     if (fallback) return fallback;
@@ -802,6 +802,8 @@ interface Prepared {
   base: number;
   maxLines: number;
   keyOwnLine: boolean;
+  /** style.minText: the readable floor never goes below it either. */
+  minText: number;
   /** Re-measures the tokens with another type scale (readable floor, see layoutGroupDetailed). */
   remeasure: (ts: TypeScale) => Unit[];
 }
@@ -858,7 +860,12 @@ function prepare(input: GroupLayoutInput): Prepared {
     ts.leadingBasis = 'smaller';
   }
   if (rules.keyUppercase) for (const t of tokens) if (t.tier === 'key') t.text = t.text.toLocaleUpperCase(input.locale);
-  const base = baseSizePx(video, style);
+  // Minimum text size (style.minText; founder 2026-12-20: small lead-in words were "painful for
+  // the eyes"): the smallest non-key tier never starts below it. The key keeps its ratio.
+  let base = baseSizePx(video, style);
+  const smallTier = Math.min(ts.size.minor, ts.size.normal);
+  const minPx = (style.minText ?? 0) * Math.min(video.width, video.height);
+  if (smallTier > 0 && base * smallTier < minPx) base = minPx / smallTier;
   const ctx: CostContext = {
     frameAspect: video.width / video.height,
     regionW: (region.w * video.width) / base,
@@ -872,7 +879,7 @@ function prepare(input: GroupLayoutInput): Prepared {
   // shared baseline: every reel look isolates it. Same hard rule as keyOwnLine, same fallback.
   const displayKey = rules.explicitScale && units.some((u) => u.tok.tier === 'key' && u.v.some((v) => v.tierSize >= COST.heroMinSize));
   const keyOwnLine = (style.keyOwnLine === true || displayKey) && !style.singleLine;
-  return { units, ts, ctx, base, maxLines, keyOwnLine, remeasure: (t) => measureUnits(tokens, fonts, style, t, rules) };
+  return { units, ts, ctx, base, maxLines, keyOwnLine, minText: style.minText ?? 0, remeasure: (t) => measureUnits(tokens, fonts, style, t, rules) };
 }
 
 /** Debug/tuning view: every candidate split with its cost and fit, best first. */
@@ -1192,7 +1199,7 @@ export function layoutGroups(
   registerFonts();
   const video = scene.video;
   const baseColor = style.colorOverride ?? scene.baseColor;
-  const accentColor = style.colorOverride ? null : style.accentKeyWords ? scene.accentColor : null;
+  const accentColor = style.colorOverride ? null : style.accentKeyWords ? (style.accentOverride ?? scene.accentColor) : null;
   const french = options.language
     ? /^fr\b/i.test(options.language)
     : looksFrench(groups.flatMap((g) => g.words.map((w) => w.text)));
@@ -1209,7 +1216,7 @@ export function layoutGroups(
       video,
       style: gs,
       baseColor: gs.colorOverride ?? scene.baseColor,
-      accentColor: gs.colorOverride ? null : gs.accentKeyWords ? scene.accentColor : null,
+      accentColor: gs.colorOverride ? null : gs.accentKeyWords ? (gs.accentOverride ?? scene.accentColor) : null,
       french,
       locale,
       options,

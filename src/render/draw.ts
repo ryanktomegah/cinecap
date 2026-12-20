@@ -116,8 +116,9 @@ export interface MaskFrame {
 
 const DEFAULT_ACCENT = '#FFD43B';
 /** Pill behind accent-coloured (key) words: dark, so the word keeps its colour. */
-const DARK_PILL = '#111111';
-const DARK_PILL_ALPHA = 0.78;
+/** Pill behind a spoken word that is itself in the accent colour: white, the word re-inked dark
+ *  (founder 2026-12-20: the old dark box "is not nice at all"). */
+const KEY_PILL = '#FFFFFF';
 /** Below this many px a blur is invisible: skip the (costly) filter. */
 const MIN_BLUR_PX = 0.35;
 
@@ -405,7 +406,7 @@ function drawGroup(
   if (pill && pill.ink > 0.01) {
     // "Ink" pass: where an accent pill sits, re-draw the words in a colour legible on it, clipped
     // to the pill, so the colour change travels with the sweep instead of popping.
-    const inkColor = luminance(accent) > 0.45 ? '#111111' : '#FFFFFF';
+    const inkColor = luminance(pill.color) > 0.45 ? '#111111' : '#FFFFFF';
     for (let i = 0; i < g.words.length; i++) {
       const w = g.words[i];
       const st = states[i];
@@ -476,8 +477,10 @@ interface PillRect {
   h: number;
   r: number;
   alpha: number;
-  /** 0..1: how much of the pill is the accent pill (re-ink text) vs the dark key-word pill. */
+  /** 0..1: strength of the re-ink pass (always on: both pills re-ink the words they sit behind). */
   ink: number;
+  /** The pill's colour as drawn (accent, white, or between while gliding). */
+  color: string;
 }
 
 function wordRect(w: LaidOutWord, padX: number, padY: number) {
@@ -491,7 +494,8 @@ function drawPill(c: Ctx2D, g: LaidOutGroup, states: WordFrameState[], i: number
   const st = states[i];
   if (!w || !st) return null;
   const h = st.highlight;
-  const pad = (word: LaidOutWord) => wordRect(word, 0.14 * word.fontSizePx, 0.03 * word.fontSizePx);
+  // Vertical pad clears the i/j tittle (it poked out above a white key-word pill).
+  const pad = (word: LaidOutWord) => wordRect(word, 0.14 * word.fontSizePx, 0.08 * word.fontSizePx);
   const cur = pad(w);
   const curDark = isAccentWord(w, accent) ? 1 : 0;
   // Glide from the previous pill-eligible word when it sits on the same line.
@@ -514,12 +518,13 @@ function drawPill(c: Ctx2D, g: LaidOutGroup, states: WordFrameState[], i: number
   }
   const radius = Math.min(r.h * 0.22, 0.14 * w.fontSizePx);
   c.save();
-  c.globalAlpha = alpha * lerp(1, DARK_PILL_ALPHA, dark);
-  c.fillStyle = mix(accent, DARK_PILL, dark);
+  const color = mix(accent, KEY_PILL, dark);
+  c.globalAlpha = alpha;
+  c.fillStyle = color;
   roundRect(c, r.x, r.y, r.w, r.h, radius);
   c.fill();
   c.restore();
-  return { ...r, r: radius, alpha, ink: 1 - dark };
+  return { ...r, r: radius, alpha, ink: 1, color };
 }
 
 function drawWord(
