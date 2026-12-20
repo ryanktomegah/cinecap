@@ -21,7 +21,7 @@ import { wordAppearMs, wordState } from './animate.js';
 import { captionBounds, visibleGroups, type PxRect } from './draw.js';
 import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
-import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
+import { planGhostContrast, type GhostPlan } from './contrast.js';
 
 export interface EncodeOptions {
   output: string;
@@ -511,16 +511,22 @@ async function renderFrames(
       : false;
 
   let ghost: GhostPlan | null = null;
-  if (opts.ghostFloor !== false && wantsGhost(timeline)) {
+  if (opts.ghostFloor !== false) {
     // Read the source as the burn does (overlays are not probed above: probe for this only).
     let sampleMatrix = inMatrix;
     if (opts.mode !== 'burn') {
       const p = await probeJson(ffprobe, timeline.video.path).catch(() => ({}) as { matrix?: string });
       if (!p.matrix || p.matrix === 'unknown' || p.matrix === 'reserved') sampleMatrix = Math.min(W, H) >= 720 ? 'bt709' : 'smpte170m';
     }
-    const backdrop = await sampleBackdrop(ffmpeg, timeline.video.path, timeline, { inMatrix: sampleMatrix, fromMs, toMs, signal: opts.signal });
-    ghost = planGhostContrast(timeline, backdrop, { createCanvas });
-    opts.onGhostPlan?.(ghost);
+    // Best effort: when the source cannot be sampled, the render below reports the real error.
+    const backdrop = await sampleBackdrop(ffmpeg, timeline.video.path, timeline, { inMatrix: sampleMatrix, fromMs, toMs, signal: opts.signal }).catch((e: unknown) => {
+      if (opts.signal?.aborted) throw e;
+      return null;
+    });
+    if (backdrop) {
+      ghost = planGhostContrast(timeline, backdrop, { createCanvas });
+      opts.onGhostPlan?.(ghost);
+    }
   }
 
   // Draw and pipe only where captions can be (see captionBounds); 2x2 when there are none.

@@ -4,7 +4,7 @@
  */
 import { spawn } from 'node:child_process';
 import type { Timeline } from '../core/types.js';
-import { dimWindow, ghostKey, wordBox, type Backdrop } from './contrast.js';
+import { dimWindow, ghostKey, litWindow, wordBox, type Backdrop } from './contrast.js';
 
 const LIN = new Float32Array(256).map((_, v) => {
   const c = v / 255;
@@ -49,8 +49,12 @@ export async function sampleBackdrop(
   for (const g of timeline.groups) {
     for (const w of g.words) {
       const win = dimWindow(g, w);
-      if (!win || win[1] <= from || win[0] >= until) continue;
-      jobs.push({ key: ghostKey(g, w), from: Math.max(from, win[0]), to: Math.min(until, win[1]), box: wordBox(w), lum: [] });
+      if (win && win[1] > from && win[0] < until)
+        jobs.push({ key: ghostKey(g, w), from: Math.max(from, win[0]), to: Math.min(until, win[1]), box: wordBox(w), lum: [] });
+      // And while it is spoken (lit): bright windows behind full-opacity white words.
+      const lit = litWindow(g, w);
+      if (lit && lit[1] > from && lit[0] < until)
+        jobs.push({ key: `${ghostKey(g, w)}:lit`, from: Math.max(from, lit[0]), to: Math.min(until, lit[1]), box: wordBox(w), lum: [] });
     }
   }
   const out: Backdrop = {};

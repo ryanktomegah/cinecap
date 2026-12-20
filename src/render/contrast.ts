@@ -45,6 +45,9 @@ export interface GhostWordPlan {
   /** Glyph-edge contrast while dim: as before, and as planned (model, or drawn when halo > 0). */
   before: number;
   after: number;
+  /** Spoken (lit) glyph-edge contrast, before and after the halo, when the lit floor acted. */
+  litBefore?: number;
+  litAfter?: number;
 }
 export interface GhostGroupPlan {
   /** Only the words that change, by index. */
@@ -61,6 +64,12 @@ export const ghostKey = (g: LaidOutGroup, w: LaidOutWord): string => `${g.id}:${
 export function dimWindow(g: LaidOutGroup, w: LaidOutWord): [number, number] | null {
   const to = Math.min(g.endMs, wordAppearMs(w, g));
   return to > g.startMs ? [g.startMs, to] : null;
+}
+
+/** The window a word is drawn lit (spoken): from its appear time to its group's end. */
+export function litWindow(g: LaidOutGroup, w: LaidOutWord): [number, number] | null {
+  const from = Math.max(g.startMs, wordAppearMs(w, g));
+  return g.endMs > from ? [from, g.endMs] : null;
 }
 
 /** Word box in video px (ink box plus a 0.1 em ring margin). */
@@ -197,21 +206,27 @@ export function planGhostContrast(timeline: Timeline, backdrop: Backdrop, opts: 
     const shadowOp = style.shadow.enabled ? style.shadow.opacity : 0;
     const passes = twice ? 2 : 1;
     const top = Math.max(base, GHOST_MAX_OPACITY);
+    const ghostLook = style.upcoming === 'ghost' && style.animation !== 'highlight';
     const out: GhostGroupPlan = { words: {} };
     for (const w of g.words) {
+      if (w.text.trim() === '') continue;
+      const ink = hexLuminance(w.color);
+      if (ghostLook) planDim(w, ink);
+      planLit(w, ink);
+    }
+    function planDim(w: LaidOutWord, ink: number): void {
       const bg = backdrop[ghostKey(g, w)];
       const win = dimWindow(g, w);
-      if (!bg || !win || w.text.trim() === '') continue;
-      const ink = hexLuminance(w.color);
+      if (!bg || !win) return;
       const model = (a: number) => ghostContrast(bg, ink, a, shadowOp, passes);
       const before = model(base);
-      if (before >= GHOST_TARGET_CONTRAST) continue;
+      if (before >= GHOST_TARGET_CONTRAST) return;
       let a = base;
       while (a < top - 1e-9 && model(a) < GHOST_TARGET_CONTRAST) a = Math.min(top, a + step);
       a = Math.round(a * 1000) / 1000;
       if (model(a) >= GHOST_TARGET_CONTRAST) {
         out.words[String(w.index)] = { opacity: a, halo: 0, before: round2(before), after: round2(model(a)) };
-        continue;
+        return;
       }
       // Still short at the opacity cap: size the halo on the drawn word, mid-wait (fully in).
       const t = Math.min(win[1] - 1, win[0] + 200);
@@ -231,6 +246,44 @@ export function planGhostContrast(timeline: Timeline, backdrop: Backdrop, opts: 
         }
       }
       out.words[String(w.index)] = { opacity: a, halo: Math.round(hi * 1000) / 1000, before: round2(before), after: round2(got) };
+    }
+    /** Spoken words: full opacity, so only the halo can help; it holds for the word's life. */
+    function planLit(w: LaidOutWord, ink: number): void {
+      const bg = backdrop[`${ghostKey(g, w)}:lit`];
+      const win = litWindow(g, w);
+      if (!bg || !win) return;
+      const before = ghostContrast(bg, ink, 1, shadowOp, passes);
+      if (before >= GHOST_TARGET_CONTRAST) return;
+      const prev = out.words[String(w.index)];
+      const opacity = prev?.opacity ?? base;
+      // Fully in: past the entrance animation, before the exit.
+      const t = Math.min(win[1] - 1, win[0] + 400);
+      const at = (h: number) =>
+        measureGhostWord(timeline, g, w, t, bg, { version: 1, groups: { [String(g.id)]: { words: { [String(w.index)]: { opacity, halo: h, before: 0, after: 0, litBefore: 0 } } } } }, opts.createCanvas);
+      const h0 = prev?.halo ?? 0;
+      const drawnBefore = at(h0);
+      if (drawnBefore >= GHOST_TARGET_CONTRAST) return;
+      let lo = h0;
+      let hi = 1;
+      let got = at(1);
+      if (got >= GHOST_TARGET_CONTRAST) {
+        for (let k = 0; k < 5; k++) {
+          const mid = (lo + hi) / 2;
+          const c = at(mid);
+          if (c >= GHOST_TARGET_CONTRAST) {
+            hi = mid;
+            got = c;
+          } else lo = mid;
+        }
+      }
+      out.words[String(w.index)] = {
+        opacity,
+        halo: Math.round(hi * 1000) / 1000,
+        before: prev?.before ?? 0,
+        after: prev?.after ?? 0,
+        litBefore: round2(drawnBefore),
+        litAfter: round2(got),
+      };
     }
     if (Object.keys(out.words).length) plan.groups[String(g.id)] = out;
   }

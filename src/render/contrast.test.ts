@@ -197,6 +197,29 @@ describe('ghost readability floor (drawn)', () => {
     expect(changed).toBeGreaterThan(100);
   });
 
+  it('spoken words over a bright window get a halo, in any look; over dark nothing', () => {
+    const plain: Timeline = { ...tl, style: { ...tl.style, upcoming: 'hidden' } };
+    const lit = (v: number): Backdrop => {
+      const b: Backdrop = {};
+      for (const g of plain.groups) for (const w of g.words) b[`${ghostKey(g, w)}:lit`] = { ring: lin(v), fill: lin(v) };
+      return b;
+    };
+    expect(planGhostContrast(plain, lit(0.15), { createCanvas: cc }).groups).toEqual({});
+    const bright = planGhostContrast(plain, lit(0.92), { createCanvas: cc });
+    const words = Object.values(bright.groups[String(plain.groups[0]!.id)]?.words ?? {});
+    expect(words.length).toBeGreaterThan(0);
+    for (const w of words) {
+      expect(w.halo).toBeGreaterThan(0);
+      expect(w.litBefore!).toBeLessThan(GHOST_TARGET_CONTRAST);
+      expect(w.litAfter!).toBeGreaterThan(w.litBefore!);
+    }
+    const a = createCanvas(960, 540);
+    const b = createCanvas(960, 540);
+    drawFrame(a.getContext('2d'), plain, 1700);
+    drawFrame(b.getContext('2d'), plain, 1700, { ghost: bright });
+    expect(Buffer.compare(a.data(), b.data())).not.toBe(0);
+  });
+
   it('without a ghost look the plan draws nothing different', () => {
     const plain: Timeline = { ...tl, style: { ...tl.style, upcoming: 'hidden' } };
     const plan = planGhostContrast(tl, flat(tl, 0.85), { createCanvas: cc });
