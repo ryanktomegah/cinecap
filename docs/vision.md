@@ -99,9 +99,12 @@ Captions keep clear of products and props, not only faces and text.
   chairs over 1 % of the frame, books when 3+ are in one frame (a shelf). Per shot, same-class
   boxes overlapping across keyframes are one object, kept when seen in ≥ 34 % of the shot's
   keyframes *and* peaking ≥ 0.4 (keyframe threshold 0.3); its region is the union over the shot,
-  so a caption never jumps. Placement treats it like burned-in text (never covered, PAD 0.02);
-  an object over 15 % of the frame (a wall screen) is treated like a glyph instead (avoided only
-  when that keeps 75 % of the region). `SceneAnalysis.objects`; `Timeline.obstacles` records the
+  so a caption never jumps. Placement cuts it out of whichever region the rules pick (PAD 0.02),
+  but an object never sends the caption to another candidate: with no usable piece left, the block
+  is anchored at the far end from it. (Fully hard, the panel's stage screen pushed 8 captions from
+  the dark backdrop onto the light stage floor: worse contrast, a placement jump.) An object over
+  15 % of the frame (a wall screen) is treated like a glyph (avoided only when that keeps 75 % of
+  the region). `SceneAnalysis.objects`; `Timeline.obstacles` records the
   objects and text regions placement used (diagnostics only).
 * **Saliency (soft cost).** U²-Net-p (`assets/models/saliency_u2netp.onnx`, 4.6 MB, sha256
   `309c8469…4ddd8`, **Apache-2.0**; env `CINECAP_U2NET_MODEL`), 320×320 RGB, ImageNet mean/std,
@@ -114,9 +117,11 @@ Captions keep clear of products and props, not only faces and text.
   so a busy frame never loses a caption.
 * `--avoid` (CLI) / `CaptionJob.avoid` / `AutoOptions.avoid`: `faces,text,objects,salient` (default
   all), `none` = faces only. Faces are always avoided. A detector that is off is not run.
-* Evidence (clip4, the phone on a stand): the phone is found in the whole 27 s shot (as "tv",
-  peak 0.53) and recorded; no caption moved, because auto placement already put them left of the
-  speaker, clear of it. Cost: analyzeScene 8.2 → 9.9 s cold on clip4 (+1.7 s, budget 3 s).
+* Evidence, before (35058dc) vs after: clip4 (phone on a stand): the phone is found for the whole
+  27 s shot (as "tv", peak 0.53); 0 of 19 captions moved, auto placement already kept them left of
+  the speaker. Panel: stage screen found, 0 of 20 moved. Podcast: 44 of 56 regions changed, all
+  small trims: the two wide shots' regions now start below the vase on the mantel (y 0.05 → 0.24),
+  the close-ups trim around the corner "E" logo. Cost: analyzeScene 8.2 → 9.9 s cold on clip4 (+1.7 s, budget 3 s).
 * Limits: COCO has no microphone class, so the podcast's branded mic is not an object (its "E"
   flag is still a glyph via text detection; the corner "E" logo is found as "clock"). Saliency on
   talking-head footage is weak once people are cut out: on the three clips it found almost no

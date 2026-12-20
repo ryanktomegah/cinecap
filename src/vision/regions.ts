@@ -406,7 +406,12 @@ const W_PORTRAIT = 0.82;
 
 export function placeSegment(seg: Segment, portrait: boolean, area?: SafeArea): Placement {
   const candidates: Placement[] = [];
-  const keepOut = [...seg.others, ...(seg.text ?? []), ...(seg.objects ?? [])]; // never covered
+  const keepOut = [...seg.others, ...(seg.text ?? [])]; // never covered
+  // Objects: cut out of whichever region the rules pick, but they never send the caption to
+  // another candidate (the founder rejects placement jumps, and on the panel a jump from the dark
+  // backdrop to the light stage floor cost contrast). When no usable piece is left, the block is
+  // anchored at the far end from the object instead.
+  const objects = seg.objects ?? [];
   const obstacles = [...(seg.speakerExtent ? [seg.speakerExtent] : []), ...keepOut];
   // Glyphs, very big objects and salient areas: avoided only when that keeps most of the region.
   const glyphs = [...(seg.glyphs ?? []), ...(seg.salient ?? [])];
@@ -479,21 +484,26 @@ export function placeSegment(seg: Segment, portrait: boolean, area?: SafeArea): 
   const minH = portrait ? MIN_H_PORTRAIT : 0.16;
   // Glyphs (logos, mic flags) are avoided when that keeps most of the region, else covered.
   const area2 = (r: Region) => r.w * r.h;
-  const avoid = (r: Region, hard: Box[], mh: number): Region | null => {
-    const base = avoidBoxes(r, hard, minW, mh);
-    if (!base || glyphs.length === 0) return base;
-    const clear = avoidBoxes(base, glyphs, minW, mh);
-    if (clear && area2(clear) >= GLYPH_KEEP * area2(base)) return clear;
-    // Covered: anchor the block at the far end from the glyph, so short blocks clear it (a mic flag
-    // just under the chin: one-liners sit on the sweater below it) and only tall ones reach it.
+  // Covered: anchor the block at the far end from what it covers, so short blocks clear it (a mic
+  // flag just under the chin: one-liners sit on the sweater below it) and only tall ones reach it.
+  const farEnd = (base: Region, boxes: Box[]): Region => {
     const mid = base.y + base.h / 2;
-    const hit = glyphs.filter((g) => g.x < base.x + base.w && base.x < g.x + g.w && g.y < base.y + base.h && base.y < g.y + g.h);
+    const hit = boxes.filter((g) => g.x < base.x + base.w && base.x < g.x + g.w && g.y < base.y + base.h && base.y < g.y + g.h);
     if (hit.length === 0) return base;
     const above = hit.every((g) => g.y + g.h / 2 < mid);
     const below = hit.every((g) => g.y + g.h / 2 >= mid);
     if (base.vAlign === 'top' && above) return { ...base, vAlign: 'bottom' };
     if (base.vAlign === 'bottom' && below) return { ...base, vAlign: 'top' };
     return base;
+  };
+  const avoid = (r: Region, hard: Box[], mh: number): Region | null => {
+    let base = avoidBoxes(r, hard, minW, mh);
+    if (!base) return null;
+    if (objects.length) base = avoidBoxes(base, objects, minW, mh) ?? farEnd(base, objects);
+    if (glyphs.length === 0) return base;
+    const clear = avoidBoxes(base, glyphs, minW, mh);
+    if (clear && area2(clear) >= GLYPH_KEEP * area2(base)) return clear;
+    return farEnd(base, glyphs);
   };
   for (const c of candidates) {
     const r = avoid(c.region, obstacles, minH);
