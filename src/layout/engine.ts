@@ -16,7 +16,7 @@ import type {
 import { hasItalic, registerFonts, resolveFace, resolveFamily, type ResolvedFace } from './fonts.js';
 import { faceMetrics, measureEm } from './measure.js';
 import { bindsForward, clauseEnd, looksFrench, noBreakBetween, prepareTokens, type Token } from './text.js';
-import { depthCandidate, fieldFromMattes, slideBlock, speakerFor, tuck, type PersonField, type Speaker, type TuckResult, type WordInk } from './depth.js';
+import { clearRect, depthCandidate, fieldFromMattes, slideBlock, speakerFor, tuck, type PersonField, type Speaker, type TuckResult, type WordInk } from './depth.js';
 
 // ───────────────────────────── Type scale ─────────────────────────────
 
@@ -108,6 +108,14 @@ export interface LayoutOptions {
   mattes?: MatteSource;
   /** Hard cap on lines per caption (default 4; singleLine forces 1). */
   maxLines?: number;
+  /** Detected faces in each visual slice, used for final placement safety. */
+  protectedFaces?: Box[][];
+  /** Use the available region to modestly increase the base size in roomy shots. */
+  adaptiveScale?: boolean;
+  /** Only compute automatic depth for layouts with a plausible deliberate tuck. */
+  selectiveDepth?: boolean;
+  /** Groups whose first layout selected depth. The matte pass must not add new uncached groups. */
+  depthGroupIds?: ReadonlySet<number>;
 }
 
 /** Auto "normal" text size in px: 5 % of width in portrait, 3 % in landscape, interpolated between. */
@@ -769,6 +777,9 @@ export interface GroupLayoutInput {
   /** Keep the face box wholly clear even where TUCK.behindFaceTop would allow its top band (set
    *  after a shared slide put the key there and the tuck could not verify it). */
   noFaceBand?: boolean;
+  protectedFaces?: Box[];
+  /** A second pass in the inset region has already been attempted. */
+  clearanceRetry?: boolean;
 }
 
 function validFamily(name: string, what: string): string {
@@ -892,6 +903,11 @@ export function layoutGroup(input: GroupLayoutInput): LaidOutGroup {
 function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tuck: TuckResult | null } {
   const { group, region, video, style, options = {} } = input;
   const prep = prepare(input);
+  const timing = {
+    id: group.id, startMs: group.startMs, endMs: group.endMs,
+    ...(group.animationStartMs === undefined ? {} : { animationStartMs: group.animationStartMs }),
+    ...(group.animationEndMs === undefined ? {} : { animationEndMs: group.animationEndMs }),
+  };
   const { ctx, base, maxLines, keyOwnLine } = prep;
   const rw = region.w * video.width;
   const rh = region.h * video.height;
@@ -899,7 +915,7 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   const ry = region.y * video.height;
 
   if (prep.units.length === 0) {
-    return { group: { id: group.id, startMs: group.startMs, endMs: group.endMs, words: [], bbox: { x: rx + rw / 2, y: ry + rh / 2, w: 0, h: 0 }, region }, tuck: null };
+    return { group: { ...timing, words: [], bbox: { x: rx + rw / 2, y: ry + rh / 2, w: 0, h: 0 }, region }, tuck: null };
   }
   const chosen = chooseArrangement(prep.units, ctx, prep.ts, maxLines, keyOwnLine);
   const { units, arr } = readableArrangement(prep, chosen, video);
@@ -959,6 +975,9 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   });
   let bbox: Box = { x: round(bx), y: round(by), w: round(blockW), h: round(blockH) };
   let t: TuckResult | null = null;
+  const needsSafety = options.selectiveDepth || (input.protectedFaces?.length ?? 0) > 0;
+  const originalWords = needsSafety ? words.map((word) => ({ ...word })) : [];
+  const originalBox = bbox;
   if (input.speaker) {
     const px = { x: rx, y: ry, w: rw, h: rh };
     const shared = input.sharedSlide;
@@ -969,7 +988,54 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
     t = { ...t, dy: round(t.dy + slid) };
     if (t.dx !== 0 || t.dy !== 0) bbox = tuckedBox({ ...bbox, y: round(bbox.y + t.dy) }, words);
   }
-  return { group: { id: group.id, startMs: group.startMs, endMs: group.endMs, words, bbox, region }, tuck: t };
+  const faceHit = intersectsFaces(words, ink, input.protectedFaces ?? [], video, style);
+  // Automatic depth is an editorial effect, so reserve expensive mattes for a plausible tuck.
+  // The matte pass may refine an existing opportunity, but a clear word needs no cutout.
+  const unlikelyDepth = options.selectiveDepth && style.depth === 'auto' &&
+    (!t || t.kind === 'none' || (t.kind !== 'above' && t.cover < 0.012 && t.reach < 0.08));
+  if (faceHit || unlikelyDepth) {
+    words.splice(0, words.length, ...originalWords.map((word) => ({ ...word, depth: undefined })));
+    bbox = originalBox;
+    t = null;
+  }
+  if (intersectsFaces(words, ink, input.protectedFaces ?? [], video, style)) {
+    if (input.clearanceRetry) {
+      // There is no usable face-clear space in this slice. Keep its subtitle cue, but do not
+      // burn glyphs onto a face. The pipeline reports the omitted visual slice.
+      return { group: { ...timing, words: [], bbox: { x: rx, y: ry, w: 0, h: 0 }, region }, tuck: null };
+    }
+    // Reserve extra room for the entrance motion too. The original region already avoids the
+    // sampled faces; an inset prevents oversized glyphs and effects from reaching its edge.
+    const padX = Math.min(0.025, region.w * 0.12);
+    const padY = Math.min(0.025, region.h * 0.12);
+    return layoutGroupDetailed({ ...input, clearanceRetry: true, speaker: null,
+      style: { ...style, depth: 'off' },
+      region: { ...region, x: region.x + padX, y: region.y + padY, w: region.w - 2 * padX, h: region.h - 2 * padY },
+    });
+  }
+  return { group: { ...timing, words, bbox, region }, tuck: t };
+}
+
+/** Conservative box around the actual glyphs, including the largest entrance motion. */
+function intersectsFaces(words: LaidOutWord[], ink: WordInk[], faces: Box[], video: Pick<VideoInfo, 'width' | 'height'>, style: StyleOptions): boolean {
+  if (!faces.length) return false;
+  return words.some((word, i) => {
+    const rect = clearRect(word, ink[i]!);
+    const scalePad = ['slam', 'pop', 'bounce', 'cinematic'].includes(style.animation) ? 0.07 : 0;
+    const dx = scalePad * (rect.r - rect.l) + (style.animation === 'cinematic' ? 0.18 * word.fontSizePx * Array.from(word.text).length : 0);
+    const dy = scalePad * (rect.b - rect.t) + (['slide', 'bounce', 'float'].includes(style.animation) ? 0.42 * word.fontSizePx : 0);
+    return faces.some((face) => rect.l - dx < (face.x + face.w) * video.width &&
+      rect.r + dx > face.x * video.width && rect.t - dy < (face.y + face.h) * video.height &&
+      rect.b + dy > face.y * video.height);
+  });
+}
+
+/** The same region gets the same type scale; normal fitting handles long words in narrow shots. */
+export function availableSpaceScale(region: Region, video: Pick<VideoInfo, 'width' | 'height'>): number {
+  const portrait = video.height > video.width;
+  const widthRatio = region.w / (portrait ? 0.68 : 0.32);
+  const heightRatio = region.h / (portrait ? 0.30 : 0.48);
+  return Math.max(1, Math.min(1.30, widthRatio, heightRatio));
 }
 
 /** Glyph ink and leading letters of a word (px), for the depth tuck. */
@@ -1069,10 +1135,13 @@ export function layoutGroups(
   const locale = options.language ?? (french ? 'fr' : undefined);
   const fallback = defaultRegion(video);
   const inputs: GroupLayoutInput[] = groups.map((group, i) => {
-    const gs = mergeGroupStyle(style, options.groupStyles?.[i]);
+    const region = regions[i] ?? regions[regions.length - 1] ?? fallback;
+    let gs = mergeGroupStyle(style, options.groupStyles?.[i]);
+    if (options.adaptiveScale) gs = { ...gs, scale: gs.scale * availableSpaceScale(region, video) };
+    if (options.depthGroupIds && !options.depthGroupIds.has(group.id)) gs = { ...gs, depth: 'off' };
     return {
       group,
-      region: regions[i] ?? regions[regions.length - 1] ?? fallback,
+      region,
       video,
       style: gs,
       baseColor: gs.colorOverride ?? scene.baseColor,
@@ -1081,6 +1150,7 @@ export function layoutGroups(
       locale,
       options,
       speaker: tucks(gs) ? speakerFor(scene, group.startMs, group.endMs) : null,
+      protectedFaces: options.protectedFaces?.[i],
     };
   });
   // With mattes, the person over each caption's on-screen life (the span the pipeline computes

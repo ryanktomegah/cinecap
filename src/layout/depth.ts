@@ -88,7 +88,7 @@ export interface Speaker {
  */
 export function speakerFor(scene: Pick<SceneAnalysis, 'faces'>, startMs: number, endMs: number): Speaker | null {
   const withFaces = scene.faces.filter((s) => s.faces.length > 0);
-  let samples = withFaces.filter((s) => s.tMs >= startMs && s.tMs <= endMs);
+  let samples = withFaces.filter((s) => s.tMs >= startMs && s.tMs < endMs);
   if (samples.length === 0) {
     const dist = (t: number) => (t < startMs ? startMs - t : t > endMs ? t - endMs : 0);
     const near = withFaces.filter((s) => dist(s.tMs) <= 1000).sort((a, b) => dist(a.tMs) - dist(b.tMs));

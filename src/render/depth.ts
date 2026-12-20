@@ -229,7 +229,7 @@ export function planDepth(timeline: Timeline, mattes: MatteSource, opts: PlanDep
       if (depthBlocked(style, w)) continue;
       const mask = inkMask(ctx, mw, mh, W, H, w);
       if (!mask) continue;
-      const from = Math.min(groupVisibleFrom(g, style), wordAppearMs(w, g));
+      const from = Math.max(g.startMs, Math.min(groupVisibleFrom(g, style), wordAppearMs(w, g)));
       jobs.push({ key: depthKey(g, w), g, w, style, mask, from, to: g.endMs, maxCover: style.depthMaxCover ?? DEPTH_MAX_COVER, times: [], cover: [], missing: false });
     }
   }
@@ -242,7 +242,7 @@ export function planDepth(timeline: Timeline, mattes: MatteSource, opts: PlanDep
   const k0 = Math.floor(lo / step);
   for (let k = k0; k * step < hi; k++) {
     const t = k * step;
-    const alive = jobs.filter((j) => t >= j.from - step && t < j.to);
+    const alive = jobs.filter((j) => Math.round(t) >= j.from - step && Math.round(t) < j.to);
     if (alive.length === 0) continue;
     // Only frames where the word is drawn count: before it appears (or once it is gone) a hand or
     // the speaker crossing its box hides nothing. (Counting them flipped "WORLD." in front with
@@ -281,8 +281,9 @@ const round3 = (x: number) => Math.round(x * 1000) / 1000;
 /** True when any word of the plan is (partly) behind at tMs. */
 export function anyBehind(plan: DepthPlan | undefined, timeline: Timeline, tMs: number): boolean {
   if (!plan) return false;
+  const frameTime = Math.round(tMs);
   for (const g of timeline.groups) {
-    if (tMs < g.startMs || tMs >= g.endMs) continue;
+    if (frameTime < g.startMs || frameTime >= g.endMs) continue;
     for (const w of g.words) if (depthStrength(plan, g, w, tMs) > 0) return true;
   }
   return false;

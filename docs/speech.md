@@ -243,7 +243,7 @@ the DP: three extra rules, and `GroupWordsOptions` gains four speech-only fields
   the 2–4-word look this is a preference, not a guarantee: French at 4 words max still has pages of
   0.4–0.7 s.
 - **Scene cuts** (`cutsMs`) are hard splits: no page holds words from both sides of a cut. Each word
-  belongs to the shot that contains its midpoint. A cut also counts as a full pause for the end-of-page
+  belongs to the shot that contains its midpoint. The caption pipeline instead keeps speech phrases intact and splits visual placement at cuts. When the explicit `cutsMs` grouping option is used, a cut also counts as a full pause for the end-of-page
   costs. In the timing pass, a page leaves the screen at the cut, and the next page doesn't start
   before it.
 - Relative pronouns (*which, who, where, dont, où*) are now soft-dangling (1.5): "laundry, which |
@@ -288,10 +288,9 @@ Key candidates are scored: numbers / amounts / percentages / number words +5; em
 +0.3 per letter beyond 4; the last content word of the page +1.5 (phrase-final "nuclear" stress);
 before `. ! ?` +1, before `,` +0.5; whisper confidence < 0.35 −1 (don't shout a probably-misheard
 word). Keys per page are capped by `maxKeyWords` (contract v2; `assign(groups, language,
-{ maxKeyWords })`, default 2): the first key always goes to the top scorer; a second needs a page of
+{ maxKeyWords })`, default 2): the first key goes to the top content scorer; a second needs a page of
 ≥ 4 words and a runner-up scoring ≥ 2.5 and ≥ 60 % of the top; a third needs ≥ 7 words.
-`maxKeyWords: 1` → exactly one key per page; `0` → none. Minor words are never key unless the page has no content word, in which case one function
-word becomes the anchor (later and longer win, *and / the / de / et* lose). Ties go to the earlier word.
+`maxKeyWords: 1` → at most one content key per page; `0` → none. Function-only pages use ordinary type without an emphasized key. Ties go to the earlier word.
 Unknown languages use the union of both lexicons.
 
 ### Round 2: tuning toward the reference reel
@@ -368,11 +367,11 @@ it says; the preset turns that into a small style change inside its own family.
 
 Budgets and rhythm:
 - **Punch budget**: candidates are taken strongest first. A candidate is skipped if another punch in
-  the same shot starts within `punchGapMs` (5000) or sits right next to it.
+  the video starts within `punchGapMs` (5000) or sits right next to it.
 - **No repeats**: two adjacent captions never share a non-plain treatment. Within a run of same-kind
   captions, the director keeps the heaviest set with no two neighbours (path DP); the rest become
   `plain`.
-- **Scene cuts** (`cutsMs`) start a new shot: the punch budget and the no-repeat rule reset.
+- **Scene cuts** (`cutsMs`) affect the buildup score. The punch budget and no-repeat rule span the video.
 - **Seed**: an FNV-1a + murmur-finaliser hash of (seed, caption text) adds a small jitter: up to 1.5
   on punch scores, 0.5 when choosing among adjacent same-kind captions. Same video + seed gives the
   same result. Another seed re-rolls *which* of several near-equal strong lines gets the punch, or

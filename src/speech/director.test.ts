@@ -104,12 +104,11 @@ describe('direct — budgets and rhythm', () => {
     expect(idx[1]! - idx[0]!).toBeGreaterThan(1);
   });
 
-  it('a scene cut resets the budget', () => {
+  it('keeps the punch budget across a scene cut', () => {
     const gs = pages(strong);
     const cut = gs[2]!.startMs - 10;
     const punches = direct(gs, 'en', { cutsMs: [cut] }).filter((g) => g.treatment === 'punch');
-    expect(punches.length).toBe(2);
-    expect(punches.some((g) => g.startMs < cut) && punches.some((g) => g.startMs > cut)).toBe(true);
+    expect(punches.length).toBe(1);
   });
 
   it('never the same non-plain kind twice in a row', () => {

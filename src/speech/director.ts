@@ -11,9 +11,9 @@ import { coreOf, endsSentence, hasDigit } from './text.js';
 export interface DirectOptions {
   /** Re-rolls near-equal choices. Same groups + seed → same result. Default 0. */
   seed?: number;
-  /** Scene cuts (ms). A cut resets the punch budget and the "not twice in a row" rule. */
+  /** Scene cuts (ms). Used to assess per-shot buildup. */
   cutsMs?: number[];
-  /** At most one punch per this many ms (start to start, within a shot). Default 5000. */
+  /** At most one punch per this many ms (start to start). Default 5000. */
   punchGapMs?: number;
   /** A silence at least this long after a caption makes it a punch candidate. Default 350. */
   punchPauseMs?: number;
@@ -85,7 +85,6 @@ interface Analysis {
   aside: number | null;
   /** Weight used when choosing between adjacent same-kind captions. */
   weight: number;
-  segment: number;
   jitter: number;
 }
 
@@ -100,7 +99,7 @@ function analyse(groups: CaptionGroup[], language: string, feats: WordFeatures[]
     const segment = segmentOf(g.startMs);
     const text = words.map((w) => w.text).join(' ');
     const jitter = tieHash(o.seed, text) * JITTER;
-    if (!last) return { question: false, stat: false, punch: null, aside: null, weight: 0, segment, jitter };
+    if (!last) return { question: false, stat: false, punch: null, aside: null, weight: 0, jitter };
 
     // the key words as emphasis decided them; if none were marked, the best-scoring content word
     let keys = words.map((w, k) => (w.tier === 'key' ? k : -1)).filter((k) => k >= 0);
@@ -146,7 +145,7 @@ function analyse(groups: CaptionGroup[], language: string, feats: WordFeatures[]
       aside = (fillerAside ? 2 : 0) + (contentCount === 0 ? 1.5 : 0) + Math.max(0, ASIDE_MAX_KEY - Math.max(-1, keyScore));
     }
     const weight = question ? 1 + words.length / 10 : stat ? keyScore : (aside ?? 0);
-    return { question, stat, punch, aside, weight, segment, jitter };
+    return { question, stat, punch, aside, weight, jitter };
   });
 }
 
@@ -193,19 +192,19 @@ export function directWithTrace(groups: CaptionGroup[], language: string, opts: 
     else if (x.punch == null && x.aside != null) kind[i] = 'aside';
   }
 
-  // 2. punches: strongest first (seeded jitter breaks near-ties), one per punchGapMs within a shot
+  // 2. punches: strongest first (seeded jitter breaks near-ties), one per punchGapMs across the video
   const punchIdx = a
     .map((x, i) => ({ i, s: x.punch }))
     .filter((p): p is { i: number; s: number } => p.s != null && kind[p.i] === 'plain')
     .sort((p, q) => q.s + a[q.i]!.jitter * (PUNCH_JITTER / JITTER) - (p.s + a[p.i]!.jitter * (PUNCH_JITTER / JITTER)) || p.i - q.i);
   const punches: number[] = [];
   for (const { i } of punchIdx) {
-    const clash = punches.some((j) => a[j]!.segment === a[i]!.segment && (Math.abs(groups[j]!.startMs - groups[i]!.startMs) < o.punchGapMs || Math.abs(i - j) === 1));
+    const clash = punches.some((j) => Math.abs(groups[j]!.startMs - groups[i]!.startMs) < o.punchGapMs || Math.abs(i - j) === 1);
     if (!clash) punches.push(i);
   }
   for (const i of punches) kind[i] = 'punch';
 
-  // 3. never the same non-plain kind twice in a row (within a shot): keep the best non-adjacent set
+  // 3. never the same non-plain kind twice in a row: keep the best non-adjacent set
   for (const k of ['question', 'stat', 'aside'] as const) {
     let run: number[] = [];
     const flush = () => {
@@ -216,7 +215,7 @@ export function directWithTrace(groups: CaptionGroup[], language: string, opts: 
       run = [];
     };
     for (let i = 0; i < n; i++) {
-      const continues = run.length > 0 && run[run.length - 1] === i - 1 && a[i - 1]!.segment === a[i]!.segment;
+      const continues = run.length > 0 && run[run.length - 1] === i - 1;
       if (kind[i] === k) {
         if (!continues) flush();
         run.push(i);

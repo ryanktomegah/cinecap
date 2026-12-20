@@ -59,6 +59,9 @@ export interface CaptionGroup {
   /** When the group disappears (next group's start, or last word end + hold). */
   endMs: number;
   words: CaptionWord[];
+  /** Original caption timing when a visual layout is split at a camera cut. */
+  animationStartMs?: number;
+  animationEndMs?: number;
 }
 
 export interface GroupingOptions {
@@ -131,7 +134,7 @@ export interface SceneAnalysis {
   video: VideoInfo;
   /** Burned-in text found in the footage. Optional (absent = not analysed). */
   textRegions?: TextRegion[];
-  /** Faces sampled at a fixed interval (default every 250 ms). */
+  /** Faces sampled at a fixed interval (default every 100 ms). */
   faces: FaceSample[];
   /** Scene cut times in ms (used to re-place captions when the shot changes). */
   cuts: number[];
@@ -327,6 +330,9 @@ export interface LaidOutGroup {
   startMs: number;
   endMs: number;
   words: LaidOutWord[];
+  /** Original caption timing; startMs/endMs are the visible placement window. */
+  animationStartMs?: number;
+  animationEndMs?: number;
   /** Pixel bounds of the whole block (without effects). */
   bbox: Box;
   region: Region;

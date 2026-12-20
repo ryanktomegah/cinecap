@@ -14,7 +14,7 @@ cinecap talk.mp4
 You get `talk.captioned.mp4`:
 
 - **Word-timed.** Each word appears as it is spoken. whisper.cpp writes the word timings locally, so nothing is uploaded.
-- **One key word per caption.** Captions are short phrases. One word carries the meaning, and it gets the look's treatment: serif italic, a heavy word with a hand-drawn underline, a word lit inside a box, or one huge capitalised word. English and French rules are built in, or an LLM can pick the word (`--llm`).
+- **One key word per content caption.** Captions are short phrases. One word carries the meaning, and it gets the look's treatment: serif italic, a heavy word with a hand-drawn underline, a word lit inside a box, or one huge capitalised word. English and French rules are built in, or an LLM can pick the word (`--llm`).
 - **A director, not a template.** Each caption gets a role from what is said:
   - a number is shown big and upright;
   - a punchline gets the big moment, at most one every 5 seconds;
@@ -23,7 +23,7 @@ You get `talk.captioned.mp4`:
 
   One look holds for the whole video, and the same treatment never comes twice in a row. `--seed` gives another variation you can reproduce, and `--no-director` turns this off.
 - **Text behind the speaker.** In the `headline`, `float` and `stack` looks, the big key word can tuck behind the person's shoulder or the top of their head, cut along their outline by a person matte. A legibility guard measures, frame by frame, how much of each word is covered. If the speaker would hide more than 25%, the word moves in front with a short fade, so it never pops.
-- **Keeps clear of faces and on-screen text.** Captions never cover a face, or text already in the footage: titles, stickers, captions burned in by another tool. In 9:16 the block sits below the chin, or above the head when there is no room; in 16:9 it sits in the empty space beside the face. It only moves when the shot changes.
+- **Keeps clear of faces and on-screen text.** Captions never cover a face, or text already in the footage: titles, stickers, captions burned in by another tool. In 9:16 the block sits below the chin, or above the head when there is no room; in 16:9 it sits in the empty space beside the face. Placement follows shot changes and sustained speaker movement; the caption can carry across a cut without changing its word timing. Type grows in roomy regions and fits smaller spaces. If a shot has no safe space at all, the tool reports the omitted visual slice and preserves its subtitle cue.
 - **Editable and portable.** Save the layout as JSON (`--timeline`), edit any word, size or colour, and re-render it (`cinecap render`). You can also export:
   - a transparent overlay for Premiere, Resolve or Final Cut (`--overlay`), with the depth cutout baked into the alpha;
   - SRT or VTT sidecars, the VTT with word timings;

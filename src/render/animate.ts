@@ -124,7 +124,7 @@ export const HIDDEN: WordFrameState = Object.freeze({
 }) as WordFrameState;
 
 export function wordAppearMs(word: LaidOutWord, group: LaidOutGroup): number {
-  return Math.max(group.startMs, word.startMs - LEAD_MS);
+  return Math.max(group.animationStartMs ?? group.startMs, word.startMs - LEAD_MS);
 }
 
 /** Which words a group shows before they are spoken: an animation name, or the style itself. */
@@ -141,7 +141,7 @@ export function groupVisibleFrom(group: LaidOutGroup, mode: ShowMode): number {
   if (showsWholeGroup(mode)) return group.startMs;
   let first = Number.POSITIVE_INFINITY;
   for (const w of group.words) first = Math.min(first, wordAppearMs(w, group));
-  return Number.isFinite(first) ? first : group.startMs;
+  return Number.isFinite(first) ? Math.max(group.startMs, first) : group.startMs;
 }
 
 /**
@@ -151,11 +151,13 @@ export function groupVisibleFrom(group: LaidOutGroup, mode: ShowMode): number {
  * speech). Either way the exit compresses down to MIN_EXIT_MS (speech's contract request 2).
  */
 export function exitStartMs(group: LaidOutGroup): number {
-  let hold = group.startMs;
+  const startMs = group.animationStartMs ?? group.startMs;
+  const endMs = group.animationEndMs ?? group.endMs;
+  let hold = startMs;
   for (const w of group.words) hold = Math.max(hold, wordAppearMs(w, group) + LAST_WORD_HOLD_MS, w.endMs);
-  const ideal = group.endMs - EXIT_MS;
-  const start = Math.max(ideal, Math.min(hold, group.endMs - MIN_EXIT_MS));
-  return Math.max(group.startMs, start);
+  const ideal = endMs - EXIT_MS;
+  const start = Math.max(ideal, Math.min(hold, endMs - MIN_EXIT_MS));
+  return Math.max(startMs, start);
 }
 
 /** Code points, so typewriter never splits a surrogate pair. */
@@ -176,7 +178,10 @@ export function typewriterRevealMs(word: LaidOutWord): number {
  */
 export function wordState(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, tMs: number): WordFrameState {
   const anim = style.animation;
-  if (tMs >= group.endMs || tMs < group.startMs) return HIDDEN;
+  // Cuts are stored in integer milliseconds. A 30 fps frame at 65766.667 ms belongs
+  // to the placement slice beginning at 65767 ms, not the preceding camera angle.
+  const frameTime = Math.round(tMs);
+  if (frameTime >= group.endMs || frameTime < group.startMs) return HIDDEN;
   const appear = wordAppearMs(word, group);
   const ghost = style.upcoming === 'ghost' && anim !== 'highlight';
   if (!showsWholeGroup(style) && tMs < appear) return HIDDEN;
@@ -186,7 +191,7 @@ export function wordState(style: StyleOptions, word: LaidOutWord, group: LaidOut
     // Ghost words: the whole group is on screen dim from its start; a word flips to full as it is
     // spoken. Only opacity and blur animate (no position jump in an already-placed block).
     const ghostA = style.ghostOpacity ?? GHOST_OPACITY;
-    const groupIn = cubicOut((tMs - group.startMs) / 130);
+    const groupIn = cubicOut((tMs - (group.animationStartMs ?? group.startMs)) / 130);
     const em = word.fontSizePx;
     const restBlur = Math.min(entrance(style, word, group, appear, appear).blur, GHOST_BLUR_EM * em);
     const dt = tMs - appear;
@@ -216,7 +221,7 @@ export function wordState(style: StyleOptions, word: LaidOutWord, group: LaidOut
   const ex = exitStartMs(group);
   if (tMs >= ex) {
     const em = word.fontSizePx;
-    const q = quadIn((tMs - ex) / Math.max(1, group.endMs - ex));
+    const q = quadIn((tMs - ex) / Math.max(1, (group.animationEndMs ?? group.endMs) - ex));
     s.opacity *= 1 - q;
     if (!FADE_ONLY_EXIT.has(anim) && !ghost) {
       s.scale *= 1 - EXIT_SCALE * q;
@@ -308,7 +313,7 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
     }
     case 'highlight': {
       // Group fades in dimmed; each word brightens and takes the accent box while it is spoken.
-      const groupIn = cubicOut((tMs - group.startMs) / 160);
+      const groupIn = cubicOut((tMs - (group.animationStartMs ?? group.startMs)) / 160);
       // Minor words brighten but never take the pill (a pill on "in" is noise); it glides past them.
       const eligible = highlightEligible(group);
       const next = nextWord(group, word, eligible);
@@ -363,13 +368,14 @@ export function highlightEligible(group: LaidOutGroup): (w: LaidOutWord) => bool
  */
 export function activeGroups(groups: readonly LaidOutGroup[], mode: ShowMode, tMs: number): LaidOutGroup[] {
   const out: LaidOutGroup[] = [];
+  const frameTime = Math.round(tMs);
   for (const g of groups) {
-    if (tMs >= g.endMs) continue;
+    if (frameTime >= g.endMs) continue;
     const m: ShowMode =
       typeof mode === 'string' || !g.style
         ? mode
         : { animation: g.style.animation ?? mode.animation, upcoming: g.style.upcoming ?? mode.upcoming };
-    if (tMs >= groupVisibleFrom(g, m)) out.push(g);
+    if (frameTime >= groupVisibleFrom(g, m)) out.push(g);
   }
   return out;
 }

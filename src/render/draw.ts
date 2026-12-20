@@ -169,7 +169,7 @@ function prepare(c: Ctx2D): void {
 function exitFactor(g: LaidOutGroup, tMs: number): number {
   const ex = exitStartMs(g);
   if (tMs < ex) return 1;
-  return 1 - quadIn((tMs - ex) / Math.max(1, g.endMs - ex));
+  return 1 - quadIn((tMs - ex) / Math.max(1, (g.animationEndMs ?? g.endMs) - ex));
 }
 
 /** Draw every caption visible at tMs. Does not clear the canvas: callers own the background. */
@@ -349,10 +349,11 @@ export function visibleGroups(
   opts: Pick<DrawOptions, 'animation' | 'upcoming'> = {},
 ): { g: LaidOutGroup; style: StyleOptions }[] {
   const out: { g: LaidOutGroup; style: StyleOptions }[] = [];
+  const frameTime = Math.round(tMs);
   for (const g of timeline.groups) {
-    if (tMs >= g.endMs || tMs < g.startMs) continue;
+    if (frameTime >= g.endMs || frameTime < g.startMs) continue;
     const style = applyOverrides(groupStyle(timeline.style, g), opts);
-    if (tMs >= groupVisibleFrom(g, style)) out.push({ g, style });
+    if (frameTime >= groupVisibleFrom(g, style)) out.push({ g, style });
   }
   return out;
 }
@@ -379,7 +380,7 @@ function drawGroup(
   halo?: number[],
 ): void {
   // The halo holds for the word's life in the group: it fades in and out with the group only.
-  const env = halo ? cubicOut((tMs - g.startMs) / 130) * exit : 0;
+  const env = halo ? cubicOut((tMs - (g.animationStartMs ?? g.startMs)) / 130) * exit : 0;
   if (backdrop && style.textBg.enabled && style.textBg.opacity > 0) drawTextBg(c, style, g, states, tMs, unit, exit);
 
   // Highlight: one pill behind the spoken word, sweeping in or gliding from the previous one.

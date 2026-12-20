@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOCIAL_SAFE_AREA, type Box, type CaptionGroup, type Face, type PositionPreset, type Region, type SceneAnalysis } from '../core/types.js';
-import { avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, planAuto, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
+import { avoidBoxes, buildTracks, chooseRegions, LANDSCAPE_SAFE, planAuto, planCaptionPlacement, PORTRAIT_SAFE, presetRegion, safeRect } from './regions.js';
 
 const PORTRAIT = { w: 1080, h: 1920 };
 const LANDSCAPE = { w: 1920, h: 1080 };
@@ -320,5 +320,27 @@ describe('safe area (StyleOptions.safeArea → AutoOptions.safeArea)', () => {
     const corner = { x: 0.78, y: 0.72, w: 0.06, h: 0.03, fromMs: 0, toMs: 4000 };
     const r3 = chooseRegions(groups(4000), withText(scene(PORTRAIT, 4000, () => [f]), corner), 'auto', social)[0]!;
     expect(intersects(r3, corner)).toBe(false);
+  });
+});
+
+
+describe('caption placement across a cut', () => {
+  it('re-lays a single cue on both sides of a rapid cut, avoiding the new face', () => {
+    const left = face(0.15, 0.2, 0.2, 0.4);
+    const right = face(0.65, 0.2, 0.2, 0.4);
+    const sc = scene(LANDSCAPE, 2000, (t) => t < 1000 ? [left] : [right], [1000]);
+    const cue: CaptionGroup = {
+      id: 7, startMs: 950, endMs: 1800,
+      words: [{ text: 'meaning', startMs: 980, endMs: 1400, confidence: null, tier: 'key' }],
+    };
+    const slices = planCaptionPlacement([cue], sc, 'auto');
+    expect(slices.map(({ group }) => [group.startMs, group.endMs])).toEqual([[950, 1000], [1000, 1800]]);
+    expect(slices.map(({ group }) => [group.animationStartMs, group.animationEndMs])).toEqual([[950, 1800], [950, 1800]]);
+    expect(slices.every(({ group }) => group.words === cue.words)).toBe(true);
+    expect(new Set(slices.map(({ group }) => group.id)).size).toBe(2);
+    expect(slices[0]!.region.align).toBe('left');
+    expect(slices[1]!.region.align).toBe('right');
+    expect(intersects(slices[0]!.region, left)).toBe(false);
+    expect(intersects(slices[1]!.region, right)).toBe(false);
   });
 });

@@ -46,7 +46,7 @@ export const PRESETS: Record<string, Preset> = {
     },
     landscape: { baseSize: 0.041 },
     portrait: { baseSize: 0.075 },
-    grouping: { ...LONG_GROUPS, maxKeyWords: 2 },
+    grouping: LONG_GROUPS,
     treatments: {
       // Ordinary lines: the key word in serif italic.
       plain: { keyDecoration: 'none' },

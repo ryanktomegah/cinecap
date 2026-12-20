@@ -16,6 +16,8 @@ import {
 } from './core/types.js';
 import { layoutGroups, registerFonts } from './layout/index.js';
 import { renderVideo, writePreview } from './render/index.js';
+import { groupStyle, showsWholeGroup, wordAppearMs } from './render/animate.js';
+import { depthBlocked } from './render/depth.js';
 import {
   applyFixes,
   direct,
@@ -27,7 +29,7 @@ import {
   transcribe,
   type FixReport,
 } from './speech/index.js';
-import { analyzeScene, chooseRegions, computeMattes, openMattes } from './vision/index.js';
+import { analyzeScene, planCaptionPlacement, computeMattes, openMattes } from './vision/index.js';
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 
 export interface LlmConfig {
@@ -79,12 +81,14 @@ export interface CaptionResult {
 /** Deep-ish merge for the style object (nested effect blocks merge key by key). */
 /** Time each caption needs person mattes: from its first possibly-behind word's entrance (minus
  *  200 ms of lead) to the caption's end. Captions with no such word need none. */
-export function behindSpans(timeline: Pick<Timeline, 'groups'>): Array<{ fromMs: number; toMs: number }> {
+export function behindSpans(timeline: Pick<Timeline, 'groups'> & Partial<Pick<Timeline, 'style'>>): Array<{ fromMs: number; toMs: number }> {
   return timeline.groups.flatMap((g) => {
-    const behind = g.words.filter((w) => w.depth === 'behind');
+    const style = timeline.style ? groupStyle(timeline.style, g) : undefined;
+    const whole = style ? showsWholeGroup(style) : false;
+    const behind = g.words.filter((w) => w.depth === 'behind' && (!style || !depthBlocked(style, w)) && (whole || wordAppearMs(w, g) < g.endMs));
     if (!behind.length) return [];
-    const first = Math.min(...behind.map((w) => w.startMs));
-    return [{ fromMs: Math.max(0, first - 200), toMs: g.endMs }];
+    const first = whole ? g.startMs : Math.min(...behind.map((w) => w.startMs));
+    return [{ fromMs: Math.max(0, g.startMs - 200, first - 200), toMs: g.endMs }];
   });
 }
 
@@ -124,11 +128,12 @@ export function resolvePreset(name: string | undefined, portrait: boolean): { na
 }
 
 /** Clip groups to a [fromMs, toMs) window so trimmed renders only lay out what is shown. */
-function clipGroups(groups: CaptionGroup[], fromMs?: number, toMs?: number): CaptionGroup[] {
-  if (fromMs === undefined && toMs === undefined) return groups;
-  const lo = fromMs ?? 0;
-  const hi = toMs ?? Number.POSITIVE_INFINITY;
-  return groups.filter((g) => g.endMs > lo && g.startMs < hi);
+export function clipGroups(groups: CaptionGroup[], durationMs: number, fromMs?: number, toMs?: number): CaptionGroup[] {
+  const lo = Math.max(0, fromMs ?? 0);
+  const hi = Math.min(durationMs, toMs ?? durationMs);
+  return groups
+    .filter((g) => g.endMs > lo && g.startMs < hi)
+    .map((g) => ({ ...g, startMs: Math.max(0, g.startMs), endMs: Math.min(g.endMs, durationMs) }));
 }
 
 export interface TranscriptJob {
@@ -218,7 +223,11 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   log('style', `${presetName} (${portrait ? 'portrait' : 'landscape'}), ${style.font1}${style.font2 ? ` + ${style.font2}` : ''}, ${style.animation}`);
 
   const emphasis: EmphasisProvider = job.llm ? llmEmphasis(job.llm) : heuristicEmphasis;
-  const grouped = clipGroups(groupWords(transcript.words, { ...grouping, cutsMs: scene.cuts, language: transcript.language }), job.fromMs, job.toMs);
+  // Keep speech phrases intact across cuts. The visual placement stage splits their layouts,
+  // while the subtitles and transcript keep a single, uninterrupted cue.
+  const words = transcript.words.filter((w) => w.startMs < scene.video.durationMs && w.endMs > 0)
+    .map((w) => ({ ...w, startMs: Math.max(0, w.startMs), endMs: Math.min(w.endMs, scene.video.durationMs) }));
+  const grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language }), scene.video.durationMs, job.fromMs, job.toMs);
   const emphasised = await emphasis.assign(grouped, transcript.language, { maxKeyWords: grouping.maxKeyWords });
   // Director: a treatment per caption from its content (number, punchline, question, aside),
   // turned into per-caption style overrides by the preset. The user's own flags still win.
@@ -232,9 +241,17 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   });
   log('groups', `${groups.length} captions (emphasis: ${emphasis.name}${directed ? `, director: ${treatmentSummary(groups)}` : ''})`);
 
-  const regions = chooseRegions(groups, scene, style.position, { safeArea: style.safeArea });
-  const layoutOpts = { language: transcript.language, groupStyles };
-  let timeline = layoutGroups(groups, regions, scene, style, layoutOpts);
+  const placements = planCaptionPlacement(groups, scene, style.position, { safeArea: style.safeArea });
+  const visualGroups = placements.map((p) => p.group);
+  const regions = placements.map((p) => p.region);
+  const layoutOpts = {
+    language: transcript.language,
+    groupStyles: placements.map((p) => groupStyles[p.sourceIndex]),
+    protectedFaces: placements.map((p) => p.faces),
+    adaptiveScale: style.position === 'auto' && job.style?.scale === undefined,
+    selectiveDepth: true,
+  };
+  let timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
 
   // Depth (text behind the speaker): person mattes only while a word that may go behind is on
   // screen (from the first such word's entrance to the caption's end; a tucked word stays until the
@@ -245,9 +262,10 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   if (depthSpans.length && (job.output || job.previewDir)) {
     const secs = depthSpans.reduce((a, s) => a + (s.toMs - s.fromMs), 0) / 1000;
     log('depth', `person mattes for ${depthSpans.length} captions (${secs.toFixed(1)} s)`);
+    const depthGroupIds = new Set(timeline.groups.filter((g) => g.words.some((w) => w.depth === 'behind')).map((g) => g.id));
     let ref = await computeMattes(input, depthSpans, { onProgress: (p) => progress('depth', p) });
     mattes = openMattes(ref);
-    timeline = layoutGroups(groups, regions, scene, style, { ...layoutOpts, mattes });
+    timeline = layoutGroups(visualGroups, regions, scene, style, { ...layoutOpts, mattes, depthGroupIds });
     // The silhouette can move the tuck to a word that enters earlier: cover it too, so a word is
     // never drawn in front and then cut once its matte starts.
     const missing = behindSpans(timeline).filter((s) => !depthSpans.some((d) => d.fromMs <= s.fromMs && d.toMs >= s.toMs));
@@ -258,6 +276,9 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     }
     timeline.mattes = ref;
   }
+
+  const omitted = timeline.groups.filter((g) => !g.words.length).length;
+  if (omitted) log('placement', `${omitted} visual slices have no face-clear space; their words are kept in the subtitles`);
 
   const writes: Promise<unknown>[] = [];
   const out = async (path: string | undefined, data: string) => {

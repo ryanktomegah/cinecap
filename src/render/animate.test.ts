@@ -470,3 +470,28 @@ describe('per-group style (LaidOutGroup.style)', () => {
     expect(activeGroups([ghostG, plainG], base, 1200).map((g) => g.id)).toEqual([1]);
   });
 });
+
+
+it('keeps the same animation through a camera cut, without fading or restarting at it', () => {
+  const w = word({ startMs: 1000, endMs: 1800 });
+  const original = group([w], 950, 2500);
+  const first = { ...original, endMs: 1200, animationStartMs: 950, animationEndMs: 2500 };
+  const second = { ...original, id: 2, startMs: 1200, animationStartMs: 950, animationEndMs: 2500 };
+  for (const animation of ANIMATION_STYLES) {
+    expect(wordState(style(animation), w, first, 1199)).toEqual(wordState(style(animation), w, original, 1199));
+    expect(wordState(style(animation), w, second, 1200)).toEqual(wordState(style(animation), w, original, 1200));
+    expect(wordState(style(animation), w, first, 1200).visible).toBe(false);
+    expect(activeGroups([first, second], animation, 1200).map((g) => g.id)).toEqual([2]);
+  }
+});
+
+
+it('uses the new shot on the exact fractional frame that rounded to its cut time', () => {
+  const w = word({ startMs: 1000, endMs: 1800 });
+  const original = group([w], 950, 2500);
+  const first = { ...original, endMs: 1233, animationStartMs: 950, animationEndMs: 2500 };
+  const second = { ...original, id: 2, startMs: 1233, animationStartMs: 950, animationEndMs: 2500 };
+  expect(activeGroups([first, second], 'slam', 1232.67).map((g) => g.id)).toEqual([2]);
+  expect(wordState(style('slam'), w, first, 1232.67).visible).toBe(false);
+  expect(wordState(style('slam'), w, second, 1232.67).visible).toBe(true);
+});

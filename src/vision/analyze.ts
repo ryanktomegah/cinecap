@@ -13,13 +13,13 @@ import { TextDetector, trackTextRegions, type TextSample } from './textdet.js';
 import { FaceDetector } from './yunet.js';
 
 /** Bump when any algorithm or threshold changes so stale cache entries are ignored. */
-export const CACHE_VERSION = 5;
+export const CACHE_VERSION = 7;
 
 /** Reason string of the most recent uncached colour derivation (debug tooling only). */
 export let lastColorReason = '';
 
 export interface AnalyzeOptions {
-  /** Face sampling interval. Default 250 ms. */
+  /** Face sampling interval. Default 100 ms. */
   faceEveryMs?: number;
   /** 0..1 progress callback. */
   onProgress?: (pct: number) => void;
@@ -91,7 +91,7 @@ export function captionColorsFromSwatches(palette: Swatch[]) {
 }
 
 export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Promise<SceneAnalysis> {
-  const faceEveryMs = Math.max(20, Math.round(opts.faceEveryMs ?? 250));
+  const faceEveryMs = Math.max(20, Math.round(opts.faceEveryMs ?? 100));
   const paletteFrames = opts.paletteFrames ?? 12;
   const paletteK = opts.paletteK ?? 6;
   const keyOpts = {
@@ -133,7 +133,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
   const pixels = new PixelSampler();
   const faces: FaceSample[] = [];
   try {
-    for await (const f of sampleFrames(video, { intervalMs: faceEveryMs })) {
+    for await (const f of sampleFrames(video, { intervalMs: faceEveryMs, causal: true })) {
       faces.push({ tMs: f.tMs, faces: await detector.detect(f.data, f.width, f.height) });
       if (textDet && f.index % textStride === 0) {
         textSamples.push({ tMs: f.tMs, blocks: await textDet.detect(f.data, f.width, f.height) });

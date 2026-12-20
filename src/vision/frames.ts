@@ -23,10 +23,13 @@ export function sampleSize(width: number, height: number, maxSide = 640): { widt
 export interface SampleOptions {
   intervalMs: number;
   maxSide?: number;
+  /** Do not assign a later source frame to an earlier sample time (shot-aware detection). */
+  causal?: boolean;
 }
 
 /**
- * Yields frames every `intervalMs` (ffmpeg fps filter), downscaled to ≤ maxSide px long side.
+ * Yields frames every `intervalMs`, downscaled to ≤ maxSide px long side. Shot analysis uses
+ * causal sampling so a frame after a hard cut is never labeled with a time before it.
  * ffmpeg auto-rotates, so the frame matches VideoInfo's display size. Backpressure comes from the
  * async iterator over stdout: ffmpeg blocks while we process a frame.
  */
@@ -39,7 +42,7 @@ export async function* sampleFrames(video: VideoInfo, opts: SampleOptions): Asyn
       '-hide_banner', '-nostdin', '-v', 'error',
       '-i', video.path,
       '-an', '-sn', '-dn',
-      '-vf', `fps=1000/${Math.round(opts.intervalMs)},scale=${width}:${height}:flags=area`,
+      '-vf', `fps=1000/${Math.round(opts.intervalMs)}${opts.causal ? ":round=up" : ""},scale=${width}:${height}:flags=area`,
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },

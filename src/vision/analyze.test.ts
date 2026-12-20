@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { analyzeScene, cacheKey, spreadIndices } from './analyze.js';
 import { hexToOklab, toLch } from './color.js';
 import { probeVideo } from './index.js';
+import { sampleFrames } from './frames.js';
 
 const hasFfmpeg = (() => {
   try {
@@ -58,7 +59,7 @@ describe.skipIf(!hasFfmpeg)('analyzeScene on a synthetic clip', () => {
     expect(Math.abs(a.cuts[0]! - 1500)).toBeLessThanOrEqual(80);
     expect(a.faces.length).toBeGreaterThanOrEqual(11);
     expect(a.faces.every((s) => s.faces.length === 0)).toBe(true);
-    expect(a.faces[1]!.tMs).toBe(250);
+    expect(a.faces[1]!.tMs).toBe(100);
     expect(a.palette.slice(0, 2).reduce((x, s) => x + s.weight, 0)).toBeGreaterThan(0.95);
     const hues = a.palette.slice(0, 2).map((s) => toLch(hexToOklab(s.hex)).h).sort((p, q) => p - q);
     expect(hues[0]).toBeGreaterThan(60); // gold
@@ -75,6 +76,17 @@ describe.skipIf(!hasFfmpeg)('analyzeScene on a synthetic clip', () => {
     // Different options → different key.
     expect(await cacheKey(clip, { faceEveryMs: 250 })).not.toBe(await cacheKey(clip, { faceEveryMs: 500 }));
   }, 60000);
+
+  it('never assigns a frame from after the cut to an earlier sample time', async () => {
+    const video = await probeVideo(clip);
+    // At 25 fps the 1.5 s first clip has 38 frames, so the gold shot begins at 1520 ms.
+    const samples = new Map<number, Uint8Array>();
+    for await (const frame of sampleFrames(video, { intervalMs: 100, maxSide: 64, causal: true })) {
+      if (frame.tMs === 1500 || frame.tMs === 1600) samples.set(frame.tMs, frame.data);
+    }
+    expect(samples.get(1500)![2]).toBeGreaterThan(samples.get(1500)![0]!); // purple
+    expect(samples.get(1600)![0]).toBeGreaterThan(samples.get(1600)![2]!); // gold
+  });
 
   it('is deterministic across uncached runs', async () => {
     const a = await analyzeScene(clip, { noCache: true });

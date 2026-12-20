@@ -10,7 +10,7 @@ computeMattes(path, spans, opts?: MatteOptions): Promise<MatteRef>  // person ma
 openMattes(ref, opts?: OpenMattesOptions): MatteSource             // sync, interpolated in time, thin props removed
 ```
 
-`AnalyzeOptions`: `faceEveryMs` (250), `onProgress`, `paletteFrames` (12), `paletteK` (6),
+`AnalyzeOptions`: `faceEveryMs` (100), `onProgress`, `paletteFrames` (12), `paletteK` (6),
 `faceScoreThreshold` (0.6), `sceneThreshold` (0.3), `detectText` (true), `textEveryMs` (500),
 `cacheDir`, `noCache`.
 `AutoOptions` (placement hysteresis): `moveThreshold` (0.12), `scaleThreshold` (1.35),
@@ -88,8 +88,8 @@ third. New captions must never be drawn over it.
 
 ### Scene cuts
 ffmpeg's `scene` score on a 160 px-wide decode, threshold **0.3**. Whip-pans and flashes trigger
-bursts, so a **1 s minimum shot length** keeps only the first cut of a burst and drops cuts within
-1 s of the start or end. Captions cannot usefully re-place faster than that.
+bursts, so a **100 ms minimum shot length** keeps only the first cut of a burst and drops cuts within
+100 ms of the start or end. Captions are re-laid at those cuts without restarting word animations.
 
 ### Palette and caption colours
 * **Palette.** 12 frames spread evenly (skipping the first and last 3 %, which are often fades),

@@ -493,3 +493,50 @@ export function chooseRegions(
     return { ...(seg ? seg.region : placeSegment({ startMs: 0, endMs: 0, speaker: null, speakerExtent: null, others: [] }, portrait, options.safeArea).region) };
   });
 }
+
+/** A spoken caption may occupy more than one shot, but every visual layout belongs to one
+ * placement segment. Preserve the original words and animation timing across these slices. */
+export function planCaptionPlacement(
+  groups: CaptionGroup[],
+  scene: SceneAnalysis,
+  preset: PositionPreset,
+  options: AutoOptions = {},
+): Array<{ group: CaptionGroup; region: Region; sourceIndex: number; faces: Box[] }> {
+  const portrait = isPortrait(scene);
+  if (preset !== 'auto') {
+    const region = presetRegion(preset, portrait, options.safeArea);
+    return groups.map((group, sourceIndex) => ({ group, sourceIndex, region: { ...region }, faces: [] }));
+  }
+  const plan = planAuto(scene, options);
+  let nextId = groups.reduce((max, group) => Math.max(max, group.id), -1) + 1;
+  const slices: Array<{ group: CaptionGroup; region: Region; sourceIndex: number; faces: Box[] }> = [];
+  groups.forEach((group, sourceIndex) => {
+    const segments = plan.filter((seg) => seg.startMs < group.endMs && seg.endMs > group.startMs);
+    segments.forEach((seg, index) => {
+      const startMs = Math.max(group.startMs, seg.startMs);
+      const endMs = Math.min(group.endMs, seg.endMs);
+      const split = startMs !== group.startMs || endMs !== group.endMs;
+      const slice = split ? {
+        ...group, id: index === 0 ? group.id : nextId++, startMs, endMs,
+        animationStartMs: group.animationStartMs ?? group.startMs,
+        animationEndMs: group.animationEndMs ?? group.endMs,
+      } : group;
+      const samples = scene.faces.filter((sample) => sample.tMs >= Math.max(seg.startMs, startMs - 100) &&
+        sample.tMs < Math.min(seg.endMs, endMs + 100));
+      // A slice shorter than the sampling interval still uses the faces of its own shot.
+      const faces = samples.length ? samples.flatMap((sample) => sample.faces) : [
+        ...(seg.speakerExtent ? [seg.speakerExtent] : []), ...seg.others,
+      ];
+      // Shot-wide percentiles deliberately ignore outliers. A caption that would hit one of the
+      // actual detected faces must have its own safer region, even inside a stable shot.
+      const guarded = avoidBoxes(seg.region, faces, 0.18, 0.10);
+      const fallback = guarded ?? placeSegment({ ...seg, others: [...seg.others, ...faces] }, portrait, options.safeArea).region;
+      const safe = safeRect(portrait, options.safeArea);
+      const wholeFrame = region(safe.l, safe.t, safe.r - safe.l, safe.b - safe.t, 'center', 'middle');
+      const finalRegion = avoidBoxes(fallback, faces, 0.08, 0.06) ??
+        avoidBoxes(wholeFrame, [...faces, ...(seg.text ?? [])], 0.08, 0.06) ?? fallback;
+      slices.push({ group: slice, sourceIndex, region: finalRegion, faces });
+    });
+  });
+  return slices;
+}

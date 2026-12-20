@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from './core/types.js';
-import { behindSpans, mergePartial, mergeStyle } from './pipeline.js';
+import { behindSpans, clipGroups, mergePartial, mergeStyle } from './pipeline.js';
 import { PRESETS } from './presets.js';
 
 describe('style merging', () => {
@@ -37,4 +37,17 @@ describe('behindSpans', () => {
       { fromMs: 0, toMs: 900 },
     ]);
   });
+});
+
+
+it('clamps the final caption to the source video without extending the cue', () => {
+  const groups = [{ id: 0, startMs: 100, endMs: 2600, words: [] }];
+  expect(clipGroups(groups, 2000)[0]).toMatchObject({ startMs: 100, endMs: 2000 });
+  expect(groups[0]!.endMs).toBe(2600);
+  expect(clipGroups([{ id: 1, startMs: 2100, endMs: 2600, words: [] }], 2000)).toEqual([]);
+});
+
+it('does not matte the entire original caption when a visual slice starts much later', () => {
+  const spans = behindSpans({ groups: [{ startMs: 2000, endMs: 3000, words: [{ startMs: 1000, depth: 'behind' }] }] } as never);
+  expect(spans).toEqual([{ fromMs: 1800, toMs: 3000 }]);
 });

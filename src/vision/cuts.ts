@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 export interface CutOptions {
   /** ffmpeg scene score threshold (0..1). Default 0.3. */
   threshold?: number;
-  /** Cuts closer than this to the previous kept cut (or to the start/end) are dropped. Default 1000. */
+  /** Cuts closer than this to the previous kept cut (or to the start/end) are dropped. Default 100. */
   minShotMs?: number;
 }
 
@@ -22,7 +22,7 @@ export function parseShowinfo(stderr: string): number[] {
 
 /**
  * Enforce a minimum shot length: handheld whip-pans and flashes trigger bursts of scene scores;
- * a 1 s minimum keeps only the first cut of a burst (captions can't re-place faster than that anyway).
+ * a short minimum keeps only the first cut of a burst while retaining rapid edits.
  */
 export function filterCuts(times: number[], durationMs: number, minShotMs: number): number[] {
   const sorted = [...times].sort((a, b) => a - b);
@@ -61,5 +61,5 @@ export async function detectCuts(path: string, durationMs: number, opts: CutOpti
     proc.on('close', resolve);
   });
   if (code !== 0) throw new Error(`ffmpeg scene detection failed (${code}): ${stderr.slice(-2000)}`);
-  return filterCuts(parseShowinfo(stderr), durationMs, opts.minShotMs ?? 1000);
+  return filterCuts(parseShowinfo(stderr), durationMs, opts.minShotMs ?? 100);
 }

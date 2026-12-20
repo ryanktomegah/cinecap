@@ -628,3 +628,28 @@ describe('v3: readable lead-in words when a display key must shrink', () => {
     expect(tight.bbox.h).toBeLessThanOrEqual(STRIP.h * 1920 + 0.5);
   });
 });
+
+
+it('uses the empty area in a wide shot for larger typography without exceeding its bounds', () => {
+  const cue = g('meaning:k matters:n');
+  const region: Region = { x: 0.05, y: 0.08, w: 0.55, h: 0.70, align: 'left', vAlign: 'middle' };
+  const normal = layoutGroups([cue], [region], LANDSCAPE, DEFAULT_STYLE).groups[0]!;
+  const expanded = layoutGroups([cue], [region], LANDSCAPE, DEFAULT_STYLE, { adaptiveScale: true }).groups[0]!;
+  expect(expanded.words[0]!.fontSizePx).toBeGreaterThan(normal.words[0]!.fontSizePx * 1.15);
+  expect(expanded.bbox.x + expanded.bbox.w).toBeLessThanOrEqual((region.x + region.w) * 1920 + 1);
+  expect(expanded.bbox.y + expanded.bbox.h).toBeLessThanOrEqual((region.y + region.h) * 1080 + 1);
+});
+
+it('does not request an automatic depth matte for a word with no speaker', () => {
+  const style: StyleOptions = { ...DEFAULT_STYLE, depth: 'auto', typeScale: { key: { size: 2, weight: 800 } } };
+  const timeline = layoutGroups([g('meaning:k matters:n')], [BAND], LANDSCAPE, style, { selectiveDepth: true });
+  expect(timeline.groups[0]!.words.some((w) => w.depth === 'behind')).toBe(false);
+});
+
+
+it('omits a visual slice when every possible glyph would cover a protected face', () => {
+  const timeline = layoutGroups([g('meaning:k')], [BAND], LANDSCAPE, DEFAULT_STYLE, {
+    protectedFaces: [[{ x: 0, y: 0, w: 1, h: 1 }]],
+  });
+  expect(timeline.groups[0]!.words).toEqual([]);
+});

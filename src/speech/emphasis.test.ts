@@ -67,10 +67,10 @@ describe('heuristicEmphasis — English', () => {
     expect(g).toMatch(/you're:minor/);
   });
 
-  it('a group without content words still gets one anchor key', () => {
+  it('does not inflate a function-only caption into a headline', () => {
     const [g] = tiers('en', 'and I am');
-    expect(keysOf(g!).length).toBe(1);
-    expect(keysOf(g!)).not.toContain('and');
+    expect(keysOf(g!)).toEqual([]);
+    expect(g).toBe('and:normal I:normal am:normal');
   });
 
   it('never marks a minor word key when a content word exists', () => {
@@ -171,12 +171,14 @@ describe('heuristicEmphasis — maxKeyWords and the reference reel', () => {
     expect(tiers('en', 'we turn against them')[0]).toMatch(/against:minor/);
     expect(tiers('en', 'they never give up')[0]).toMatch(/up:(normal|key)/);
     expect(tiers('en', 'look up')[0]).toMatch(/up:(normal|key)/);
-    expect(tiers('en', 'and then up')[0]).toMatch(/up:(minor|key)/); // after a function word: stays minor (or fallback anchor)
+    expect(tiers('en', 'and then up')[0]).toMatch(/up:(minor|normal)/); // after a function word: stays quiet
   });
 
-  it('maxKeyWords 1 gives exactly one key per page, 0 gives none, default keeps two in long pages', () => {
-    const pages = ['a large language model.', 'the workforce already exists.', 'and you pay her.', 'of the', 'Our dystopia is the result of humans'];
+  it('maxKeyWords 1 gives one content key, 0 gives none, default keeps two in long pages', () => {
+    const pages = ['a large language model.', 'the workforce already exists.', 'and you pay her.', 'Our dystopia is the result of humans'];
     for (const p of pages) expect(keysWith('en', p, 1).length).toBe(1);
+    expect(keysWith('en', 'of the', 1)).toEqual([]);
+    expect(keysWith('en', 'All the machines will be making', 1)).toEqual(['machines']);
     for (const p of pages) expect(keysWith('en', p, 0)).toEqual([]);
     expect(keysWith('en', 'a large language model.', 2).length).toBe(2);
     expect(keysWith('en', 'washing machine', 2).length).toBe(1); // under 4 words: one key
@@ -194,4 +196,11 @@ describe('heuristicEmphasis — maxKeyWords and the reference reel', () => {
     const [dflt] = await heuristicEmphasis.assign([g], 'en');
     expect(dflt!.words.filter((w) => w.tier === 'key').length).toBe(2);
   });
+});
+
+
+it('keeps a preposition quiet when its object continues in the next caption', () => {
+  const captions = assignHeuristic([group(0, 'and you think about'), group(1, 'a caterpillar')], 'en', 1);
+  expect(captions[0]!.words.find((w) => w.text === 'about')!.tier).not.toBe('key');
+  expect(captions[1]!.words.find((w) => w.tier === 'key')!.text).toBe('caterpillar');
 });
