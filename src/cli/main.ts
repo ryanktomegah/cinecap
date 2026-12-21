@@ -125,7 +125,8 @@ program
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
   .option('--fx <list>', 'key-word effects, comma list: invert (picture negative inside the letters), bar (a bar lands first), glitch (typeface flicker + slices)', fxList)
-  .option('--sfx [folder]', 'key-word sounds (glitch, whoosh on the bar, low hit on invert, soft pop otherwise): the bundled CC0 set, or a folder of whoosh/glitch/hit/pop files. Overlays get a separate .sfx.wav')
+  .option('--sfx [folder]', 'key-word sounds (glitch, whoosh on the bar, low hit on invert, soft pop otherwise): the bundled CC0 set, or a folder of whoosh/glitch/hit/pop files. Overlays get a separate .sound.wav')
+  .option('--music <file>', 'music bed: looped under the whole clip, faded in and out, ducked under the voice (dips while someone talks, swells in the pauses)')
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
   .option('--uppercase', 'upper-case all words')
@@ -175,6 +176,7 @@ program
     if (o.font2) style.font2 = o.font2;
     if (o.color) style.colorOverride = o.color;
     if (o.sfx) style.sfx = typeof o.sfx === 'string' ? resolve(o.sfx) : true;
+    if (typeof o.music === 'string') style.music = resolve(o.music);
     if (o.accent === false) style.accentKeyWords = false;
     if (typeof o.accent === 'string') style.accentOverride = o.accent;
     if (Array.isArray(o.fx) && o.fx.length > 0) style.fx = o.fx;

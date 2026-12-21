@@ -296,6 +296,8 @@ export interface StyleOptions {
    * separate <output>.sfx.wav stem. [off]
    */
   sfx?: boolean | string;
+  /** Music bed: an audio file looped under the clip, ducked under the voice. [none] */
+  music?: string;
 }
 
 export interface SafeArea {

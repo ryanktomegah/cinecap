@@ -8,14 +8,15 @@
   reveal it), `glitch` (typeface flicker and sliced shake as the word lands). `invert` works in
   burned-in video only; overlays and the preview draw those words normally.
 - **`--sfx`: key-word sounds.** Each effect gets its sound, timed to the picture: a glitch stutter,
-  a whoosh as the bar wipes away, a low hit under an inverted word, a soft pop on other key words.
-  Sounds go only on punchlines (sentence ends first) and never two within 4 s, mixed under the
-  voice. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude); `--sfx <folder>` uses your
-  own `whoosh`/`glitch`/`hit`/`pop` files. Overlays write the sounds to `<output>.sfx.wav`.
-
-## 0.2.0 (2026-12-20)
-
-### New
+  a whoosh as the bar wipes away, a hit under an inverted word, a pop on other key words. Sounds go
+  on punchlines first (sentence ends) and never two within 2.5 s. Levels were calibrated against a
+  professionally mixed podcast edit: each sound peaks about as loud as the voice's own peaks,
+  8-10 dB over the moment around it. Sounds are high-passed: phone speakers play nothing under
+  ~200 Hz. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude); `--sfx <folder>` uses
+  your own `whoosh`/`glitch`/`hit`/`pop` files.
+- **`--music <file>`: music bed.** Looped under the clip, faded in and out, bass cut, levelled and
+  ducked under the voice by a sidechain compressor (about 7 dB under the voice in the pauses, as
+  in the reference edit). Overlays write sounds and bed to `<output>.sound.wav`.
 - **Captions keep clear of products, props and logos.** A small object detector (NanoDet-Plus,
   Apache-2.0) finds phones, bottles, laptops, screens and similar objects once per shot, and
   captions are kept off them. An eye-catch map (U²-Net-p, Apache-2.0) makes captions prefer calm

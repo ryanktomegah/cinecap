@@ -8,8 +8,8 @@
 //
 // Taste rules: in the reference edits a sound marks a moment (a punchline), it never chatters on
 // every key word. So key words are ranked (sentence end > clause end > caption end > long word)
-// and picked best-first, none within MIN_GAP_MS of one already picked; sounds sit under the voice
-// (SFX_LEVEL).
+// and picked best-first, none within MIN_GAP_MS of one already picked. Sounds are mixed as loud as
+// the voice's peaks (SFX_LEVEL) and an optional music bed fills the pauses (BED_LUFS, ducked).
 //
 // The sounds come from a folder holding whoosh, glitch, hit and pop (.wav/.mp3/.ogg/.m4a/.flac):
 // the bundled assets/sfx (CC0, see its CREDITS.md) or the user's own. A kind with no file is
@@ -33,13 +33,20 @@ export interface SfxCue {
   gain: number;
 }
 
-/** Two sounds never start closer than this (the reference edits: a few per minute). */
-export const MIN_GAP_MS = 4000;
-/** Overall level of the sounds under the voice (the bundled files are normalised to -16 LUFS). */
-export const SFX_LEVEL = 0.7;
+/**
+ * Two sounds never start closer than this. The reference podcast edit: ~8 marked moments in its
+ * first 25 s, then one every 5-10 s, over a constant music bed.
+ */
+export const MIN_GAP_MS = 2500;
+/**
+ * Level of the sounds. Files are levelled by their loudest 50 ms (about -12 dBFS, high-passed: a
+ * phone speaker plays nothing under ~200 Hz). In the reference, a sound peaks 8-12 dB over the
+ * moment around it, as loud as the voice's own peaks: present, not tucked under.
+ */
+export const SFX_LEVEL = 2;
 /** A whoosh starts a little before the bar moves, so its swell meets the motion. */
 const WHOOSH_LEAD_MS = 40;
-const GAIN: Record<SfxKind, number> = { whoosh: 0.8, glitch: 0.7, hit: 1, pop: 0.55 };
+const GAIN: Record<SfxKind, number> = { whoosh: 1, glitch: 0.45, hit: 1, pop: 0.8 };
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -105,19 +112,26 @@ export function sfxFiles(dir?: string): Partial<Record<SfxKind, string>> {
   return out;
 }
 
+/** Music bed loudness before ducking (the voice of a typical clip sits near -16 LUFS). */
+export const BED_LUFS = -18;
+
 /**
- * ffmpeg pieces that mix the cues (and the voice, when `voice` names its input label) into
- * [aout]. `firstInput` is the index the first sound input will get.
+ * ffmpeg pieces that mix the cues, the music bed and the voice (when `voice` names its input
+ * label) into [aout]. `firstInput` is the index the first added input will get.
+ *
+ * The bed loops for the whole clip, fades in and out, and is ducked under the voice by a
+ * sidechain compressor keyed on it: it dips while someone speaks and swells back in the pauses,
+ * as in the reference edits (bed ~7 dB under the voice in the gaps).
  */
 export function sfxMix(
   cues: SfxCue[],
   files: Partial<Record<SfxKind, string>>,
-  o: { fromMs: number; durMs: number; firstInput: number; voice: string | null },
+  o: { fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean },
 ): { inputs: string[]; graph: string } | null {
   const live = cues
     .map((c) => ({ ...c, at: c.atMs - o.fromMs }))
     .filter((c) => files[c.kind] && c.at >= 0 && c.at < o.durMs);
-  if (live.length === 0) return null;
+  if (live.length === 0 && !o.music) return null;
   const kinds = SFX_KINDS.filter((k) => live.some((c) => c.kind === k));
   const inputs = kinds.flatMap((k) => ['-i', files[k]!]);
   const fmt = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
@@ -133,9 +147,35 @@ export function sfxMix(
       labels.push(label);
     });
   });
-  const voice = o.voice ? [`[${o.voice}]${fmt}[voice]`] : [];
-  const ins = (o.voice ? ['[voice]'] : []).concat(labels);
+  const voice: string[] = [];
+  const mixIns: string[] = [];
+  if (o.voice) {
+    // voiceKeyOnly (overlay stems): the voice only drives the ducking; it is not in the mix.
+    if (o.voiceKeyOnly) {
+      if (o.music) voice.push(`[${o.voice}]${fmt}[vkey]`);
+    } else {
+      voice.push(`[${o.voice}]${fmt}${o.music ? ',asplit=2[voice][vkey]' : '[voice]'}`);
+      mixIns.push('[voice]');
+    }
+  }
+  if (o.music) {
+    const dur = o.durMs / 1000;
+    const fadeOut = Math.min(1.5, dur / 4);
+    inputs.push('-stream_loop', '-1', '-i', o.music);
+    const bed =
+      `[${o.firstInput + kinds.length}:a]${fmt},atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS,` +
+      // High-pass first: the bed's bass muddies the voice and a phone cannot play it anyway; its
+      // level is then set on what is heard.
+      `highpass=f=120:poles=2,loudnorm=I=${BED_LUFS}:TP=-4:LRA=11,${fmt},` +
+      `afade=t=in:d=0.6,afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`;
+    if (o.voice) {
+      parts.push(`${bed}[bed0]`);
+      parts.push('[bed0][vkey]sidechaincompress=threshold=0.02:ratio=5:attack=20:release=450:knee=4[bed]');
+    } else parts.push(`${bed}[bed]`);
+    mixIns.push('[bed]');
+  }
+  const ins = mixIns.concat(labels);
   // normalize=0: amix would otherwise divide every input (the voice too) by the input count.
-  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,alimiter=limit=0.97[aout]`;
+  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,alimiter=limit=0.85:level=false[aout]`;
   return { inputs, graph: [...voice, ...parts, mix].join(';') };
 }

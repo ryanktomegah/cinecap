@@ -1,7 +1,7 @@
 # Bundled sounds
 
 All four sounds are public domain (CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/).
-They were trimmed, joined and loudness-normalised (-16 LUFS, -3 dBTP) for cinecap.
+They were trimmed, joined, high-passed and levelled for cinecap (loudest 50 ms at about -12 dBFS, peaks under -1 dBFS).
 
 | File | Source | Author |
 |---|---|---|
