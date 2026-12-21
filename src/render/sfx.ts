@@ -87,6 +87,8 @@ const TEXT_GAP_MS = 600;
 const TICK_MAX_LETTERS = 4;
 /** A typeline starts this long before its highlighted word lands. */
 const TYPELINE_LEAD_MS = 500;
+const TYPELINE_MAX = 3;
+const TYPELINE_GAP_MS = 7500;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -171,20 +173,23 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
     run.kind = family;
     out.push({ atMs, kind, gain: GAIN[kind] ?? 1, ...(durMs ? { durMs } : {}) });
   };
-  let line = false;
+  const lines: number[] = [];
   for (const g of timeline.groups) {
     if (!g.words.length) continue;
     // Otherwise the highlighted words are typed out: a short burst of real typing as the word
     // lands (the folder's type, type.2… takes in turn). A caption with no highlight, or a folder
     // without keys, gets one click instead.
     const keys = kinds.has('type') ? g.words.filter((w) => w.tier === 'key' && !w.sound) : [];
-    // Every other typed caption, a folder's typeline (a typing take at its own speed) leads into
-    // the highlighted word instead: it starts TYPELINE_LEAD_MS before the word and ends with it.
+    // A folder's typeline (a typing take at its own speed) leads into a highlighted word: it
+    // starts TYPELINE_LEAD_MS before the word and ends with it. It is the rare one: at most
+    // TYPELINE_MAX in any 30 s, TYPELINE_GAP_MS apart; other highlights get bursts and ticks.
     const typed = keys.find((w) => w.text.replace(/[^\p{L}\p{N}]/gu, '').length > TICK_MAX_LETTERS);
-    if (typed && kinds.has('typeline') && (line = !line)) {
-      const land = Math.round(wordAppearMs(typed, g));
+    const land = typed ? Math.round(wordAppearMs(typed, g)) : 0;
+    if (typed && kinds.has('typeline') && clear(land) && lines.every((l) => land - l >= TYPELINE_GAP_MS)
+      && lines.filter((l) => land - l < 30000).length < TYPELINE_MAX) {
       const at = Math.max(0, land - TYPELINE_LEAD_MS);
-      if (clear(land)) push(at, 'typeline', Math.max(300, Math.round(typed.endMs) - at));
+      lines.push(land);
+      push(at, 'typeline', Math.max(300, Math.round(typed.endMs) - at));
       continue;
     }
     if (keys.length) {

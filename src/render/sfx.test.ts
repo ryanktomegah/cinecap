@@ -216,12 +216,12 @@ describe('key-word sounds', () => {
     expect(kinds).toEqual(['type', 'type', 'text', 'text', 'type', 'text', 'outro']);
   });
 
-  it('runs a typeline into the highlight of every other typed caption: just before it, ending with it', () => {
+  it('runs a typeline into a highlight: just before it, ending with it', () => {
     const cap = (ms: number) => group(ms, [word(ms, { text: 'RESEARCHER', tier: 'key' }), word(ms + 400, { index: 1, text: 'here', tier: 'normal' })]);
     const t = timeline([cap(1000), cap(4000), group(9000, [word(9000, { text: 'END', sound: 'outro' })])], undefined);
     const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
     const cues = sfxCues(on, new Set(['text', 'type', 'typeline', 'outro']));
-    expect(cues.map((c) => c.kind)).toEqual(['typeline', 'type', 'outro']);
+    expect(cues.map((c) => c.kind)).toEqual(['typeline', 'type', 'outro']); // 3 s later: too soon for another
     const line = cues[0]!;
     const hi = on.groups[0]!.words[0]!;
     expect(line.atMs).toBe(Math.round(wordAppearMs(hi, on.groups[0]!)) - 500);
@@ -230,5 +230,14 @@ describe('key-word sounds', () => {
     const m = sfxMix([line], files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info: { '/tl.wav': { peakMs: 2000, gain: 1 } } })!;
     expect(m.graph).toContain(`adelay=${line.atMs}:all=1`); // from its start, not its loudest key
     expect(m.graph).toContain(`atrim=0:${line.durMs! / 1000}`);
+  });
+
+  it('keeps the typewriter rare: at most three in 30 s, spread apart', () => {
+    const cap = (ms: number) => group(ms, [word(ms, { text: 'RESEARCHER', tier: 'key' })]);
+    const t = timeline([...[1, 4, 9, 12, 17, 22, 26].map((s) => cap(s * 1000)), group(29000, [word(29000, { text: 'END', sound: 'outro' })])], undefined);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    const lines = sfxCues(on, new Set(['text', 'type', 'typeline', 'outro'])).filter((c) => c.kind === 'typeline');
+    expect(lines).toHaveLength(3);
+    lines.slice(1).forEach((l, i) => expect(l.atMs - lines[i]!.atMs).toBeGreaterThanOrEqual(7500));
   });
 });
