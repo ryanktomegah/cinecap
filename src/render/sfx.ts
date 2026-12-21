@@ -53,7 +53,7 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6, typeline: 0.6,
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6, typeline: 0.35,
   // The emotion vocabulary for directed mixes (word.sound): hooks at the voice's level, the
   // tension just under it, the release softer (hope, not a hit). Other names play at 1.
   intro: 1, tension: 1, release: 0.7, outro: 1,
