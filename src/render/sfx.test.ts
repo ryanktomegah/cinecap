@@ -216,7 +216,7 @@ describe('key-word sounds', () => {
     expect(kinds).toEqual(['type', 'type', 'text', 'text', 'type', 'text', 'outro']);
   });
 
-  it('runs a typeline into a highlight: just before it, ending with it', () => {
+  it('runs a typeline on a highlight only: from the moment it lands until it ends', () => {
     const cap = (ms: number) => group(ms, [word(ms, { text: 'RESEARCHER', tier: 'key' }), word(ms + 400, { index: 1, text: 'here', tier: 'normal' })]);
     const t = timeline([cap(1000), cap(4000), group(9000, [word(9000, { text: 'END', sound: 'outro' })])], undefined);
     const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
@@ -224,7 +224,7 @@ describe('key-word sounds', () => {
     expect(cues.map((c) => c.kind)).toEqual(['typeline', 'type', 'outro']); // 3 s later: too soon for another
     const line = cues[0]!;
     const hi = on.groups[0]!.words[0]!;
-    expect(line.atMs).toBe(Math.round(wordAppearMs(hi, on.groups[0]!)) - 500);
+    expect(line.atMs).toBe(Math.round(wordAppearMs(hi, on.groups[0]!)));
     expect(line.atMs + line.durMs!).toBe(Math.round(hi.endMs));
     const files = { typeline: [['/tl.wav']] };
     const m = sfxMix([line], files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info: { '/tl.wav': { peakMs: 2000, gain: 1 } } })!;

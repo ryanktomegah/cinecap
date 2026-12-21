@@ -85,8 +85,8 @@ const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300,
 const TEXT_GAP_MS = 600;
 /** A highlighted word this short ticks instead of being typed. */
 const TICK_MAX_LETTERS = 4;
-/** A typeline starts this long before its highlighted word lands. */
-const TYPELINE_LEAD_MS = 500;
+/** A typeline starts this long before its highlighted word lands (0: on the word only). */
+const TYPELINE_LEAD_MS = 0;
 const TYPELINE_MAX = 3;
 const TYPELINE_GAP_MS = 7500;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
@@ -180,8 +180,8 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
     // lands (the folder's type, type.2… takes in turn). A caption with no highlight, or a folder
     // without keys, gets one click instead.
     const keys = kinds.has('type') ? g.words.filter((w) => w.tier === 'key' && !w.sound) : [];
-    // A folder's typeline (a typing take at its own speed) leads into a highlighted word: it
-    // starts TYPELINE_LEAD_MS before the word and ends with it. It is the rare one: at most
+    // A folder's typeline (a fast typing take) plays on a highlighted word, from the moment it
+    // lands until it ends. It is the rare one: at most
     // TYPELINE_MAX in any 30 s, TYPELINE_GAP_MS apart; other highlights get bursts and ticks.
     const typed = keys.find((w) => w.text.replace(/[^\p{L}\p{N}]/gu, '').length > TICK_MAX_LETTERS);
     const land = typed ? Math.round(wordAppearMs(typed, g)) : 0;
