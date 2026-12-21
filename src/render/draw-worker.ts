@@ -18,14 +18,15 @@ interface Init {
   plan: DepthPlan | null;
   mattesRef: MatteRef | null;
   ghost: GhostPlan | null;
+  invert?: boolean;
   port: MessagePort;
 }
 
-const { timeline, box, plan, mattesRef, ghost, port } = workerData as Init;
+const { timeline, box, plan, mattesRef, ghost, invert, port } = workerData as Init;
 const parent = parentPort!;
 let mattes: MatteSource | null = null;
 if (plan && mattesRef) mattes = await openTimelineMattes(mattesRef);
-const draw = frameDrawer(timeline, box, plan && mattes ? { plan, mattes } : undefined, ghost ?? undefined);
+const draw = frameDrawer(timeline, box, plan && mattes ? { plan, mattes } : undefined, ghost ?? undefined, invert ?? false);
 
 parent.on('message', (m: { seq: number; t: number } | { type: 'close' }) => {
   if ('type' in m) {

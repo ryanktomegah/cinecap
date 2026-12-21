@@ -14,6 +14,8 @@ export function frameDrawer(
   box: PxRect,
   depth?: { plan: DepthPlan; mattes: MatteSource },
   ghost?: GhostPlan,
+  /** Burn with 'invert' key words: each frame is the caption rectangle, then its invert mask under it. */
+  invert = false,
 ): (tMs: number) => Uint8Array {
   const { width: W, height: H } = timeline.video;
   const canvas = createCanvas(box.w, box.h);
@@ -22,6 +24,25 @@ export function frameDrawer(
   if (ghost) opts.ghost = ghost;
   if (depth) {
     opts.depth = { plan: depth.plan, mask: matteMasks(depth.mattes, createCanvas, { ...box, videoW: W, videoH: H }) };
+  }
+  if (invert) {
+    const maskCanvas = createCanvas(box.w, box.h);
+    const mctx = maskCanvas.getContext('2d');
+    const size = box.w * box.h * 4;
+    return (tMs) => {
+      const out = new Uint8Array(size * 2);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, box.w, box.h);
+      ctx.setTransform(1, 0, 0, 1, -box.x, -box.y);
+      drawFrame(ctx, timeline, tMs, { ...opts, invertPass: 'skip' });
+      out.set(ctx.getImageData(0, 0, box.w, box.h).data, 0);
+      mctx.setTransform(1, 0, 0, 1, 0, 0);
+      mctx.clearRect(0, 0, box.w, box.h);
+      mctx.setTransform(1, 0, 0, 1, -box.x, -box.y);
+      drawFrame(mctx, timeline, tMs, { ...opts, invertPass: 'mask' });
+      out.set(mctx.getImageData(0, 0, box.w, box.h).data, size);
+      return out;
+    };
   }
   return (tMs) => {
     ctx.setTransform(1, 0, 0, 1, 0, 0);

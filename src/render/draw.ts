@@ -10,6 +10,7 @@ import { applyOverrides, exitStartMs, GHOST_OPACITY, groupStyle, groupVisibleFro
 import { cubicOut, lerp, quadIn, smoothstep } from './easing.js';
 import { depthBlocked, depthStrength, type DepthPlan } from './depth.js';
 import type { GhostGroupPlan, GhostPlan } from './contrast.js';
+import { barSpan, glitchFrame, hasFx } from './fx.js';
 
 interface Matrix {
   a: number;
@@ -103,6 +104,12 @@ export interface DrawOptions {
    * with ghost words.
    */
   ghost?: GhostPlan;
+  /**
+   * Key words with the 'invert' effect (burn only). 'skip': leave them out of this frame (the
+   * encoder draws them as video negative); 'mask': draw only them, white and unshadowed, as the
+   * mask of that negative. Unset: draw them like any other word (preview, overlays).
+   */
+  invertPass?: 'skip' | 'mask';
 }
 
 /** A matte frame to composite: `image` (any drawable) and the source rect holding the matte. */
@@ -180,6 +187,26 @@ export function drawFrame(ctx: unknown, timeline: Timeline, tMs: number, opts: D
   if (groups.length === 0) return;
   const unit = Math.min(timeline.video.width, timeline.video.height) / 1080;
   const accent = timeline.accentColor ?? opts.fallbackAccent ?? DEFAULT_ACCENT;
+  INVERT_PASS = opts.invertPass;
+  try {
+    drawGroups(c, opts, timeline, groups, tMs, unit, accent);
+  } finally {
+    INVERT_PASS = undefined;
+  }
+}
+
+/** Set by drawFrame for the duration of one call (see DrawOptions.invertPass). */
+let INVERT_PASS: 'skip' | 'mask' | undefined;
+
+function drawGroups(
+  c: Ctx2D,
+  opts: DrawOptions,
+  timeline: Timeline,
+  groups: Array<{ g: LaidOutGroup; style: StyleOptions }>,
+  tMs: number,
+  unit: number,
+  accent: string,
+): void {
   c.save();
   prepare(c);
   for (const { g, style } of groups) {
@@ -187,7 +214,7 @@ export function drawFrame(ctx: unknown, timeline: Timeline, tMs: number, opts: D
     const states = g.words.map((w) => wordState(ghostStyle(style, gp, w), w, g, tMs));
     const halo = gp ? g.words.map((w) => gp.words[String(w.index)]?.halo ?? 0) : undefined;
     const xf = exitFactor(g, tMs);
-    if (opts.depth && c.getTransform) {
+    if (opts.depth && c.getTransform && INVERT_PASS !== 'mask') {
       // Overrides (preview) may switch a group to a look that keeps words in front.
       const strength = g.words.map((w, i) =>
         states[i]?.visible && !depthBlocked(style, w) ? depthStrength(opts.depth!.plan, g, w, tMs) : 0,
@@ -381,6 +408,17 @@ function drawGroup(
   /** Per word: strength of the glyph-hugging soft shadow (ghost readability floor). */
   halo?: number[],
 ): void {
+  if (INVERT_PASS === 'mask') {
+    // Mask of the video negative: the invert words only, plain white ink (no shadow, no outline).
+    const plain = { ...style, stroke: { ...style.stroke, enabled: false }, shadow: { ...style.shadow, enabled: false } };
+    for (let i = 0; i < g.words.length; i++) {
+      const w = g.words[i];
+      const st = states[i];
+      if (!w || !st || !st.visible || (only && !only(i)) || !hasFx(style, w, 'invert')) continue;
+      paintWord(c, plain, g, w, st, '#FFFFFF', unit, false, 0, tMs);
+    }
+    return;
+  }
   // The halo holds for the word's life in the group: it fades in and out with the group only.
   const env = halo ? cubicOut((tMs - (g.animationStartMs ?? g.startMs)) / 130) * exit : 0;
   if (backdrop && style.textBg.enabled && style.textBg.opacity > 0) drawTextBg(c, style, g, states, tMs, unit, exit);
@@ -400,9 +438,10 @@ function drawGroup(
     const w = g.words[i];
     const st = states[i];
     if (!w || !st || !st.visible || (only && !only(i))) continue;
+    if (INVERT_PASS === 'skip' && hasFx(style, w, 'invert')) continue;
     // No drop shadow on words a pill sits behind (it would smudge the pill).
     const underPill = pill !== null && overlaps(wordRect(w, 0, 0), pill);
-    drawWord(c, style, w, st, w.color, unit, !underPill, halo ? (halo[i] ?? 0) * env : 0);
+    paintWord(c, style, g, w, st, w.color, unit, !underPill, halo ? (halo[i] ?? 0) * env : 0, tMs);
   }
 
   if (pill && pill.ink > 0.01) {
@@ -419,6 +458,23 @@ function drawGroup(
       drawWord(c, style, w, { ...st, opacity: Math.min(st.opacity, pill.alpha * pill.ink) }, inkColor, unit, false);
       c.restore();
     }
+  }
+  // 'bar' effect: a solid bar lands where the key word goes, on top of it, then wipes away to
+  // the right and reveals it.
+  for (let i = 0; i < g.words.length; i++) {
+    const w = g.words[i];
+    if (!w || (only && !only(i)) || !hasFx(style, w, 'bar')) continue;
+    const span = barSpan(w, g, tMs, style);
+    if (!span || span[1] - span[0] < 0.002) continue;
+    const top = w.y - w.ascent * 0.74;
+    const h = w.ascent * 0.74 + w.descent * 0.15;
+    c.save();
+    c.globalAlpha = exit;
+    c.fillStyle = hasFx(style, w, 'invert') ? '#FFFFFF' : w.color;
+    c.beginPath();
+    c.rect(w.x + w.width * span[0], top, w.width * (span[1] - span[0]), h);
+    c.fill();
+    c.restore();
   }
 }
 
@@ -483,6 +539,46 @@ interface PillRect {
   ink: number;
   /** The pill's colour as drawn (accent, white, or between while gliding). */
   color: string;
+}
+
+/** drawWord, through the 'glitch' effect while it runs: another face, horizontal slices shifted. */
+function paintWord(
+  c: Ctx2D,
+  style: Timeline['style'],
+  g: LaidOutGroup,
+  w: LaidOutWord,
+  st: WordFrameState,
+  ink: string,
+  unit: number,
+  allowShadow: boolean,
+  halo: number,
+  tMs: number,
+): void {
+  const gl = hasFx(style, w, 'glitch') ? glitchFrame(w, g, tMs) : null;
+  if (!gl) {
+    drawWord(c, style, w, st, ink, unit, allowShadow, halo);
+    return;
+  }
+  let face = w;
+  if (gl.face) {
+    c.save();
+    c.font = `${gl.face.italic ? 'italic ' : ''}${gl.face.weight} ${w.fontSizePx}px "${gl.face.family}"`;
+    const width = c.measureText(w.text).width;
+    c.restore();
+    face = { ...w, fontFamily: gl.face.family, fontWeight: gl.face.weight, fontStyle: gl.face.italic ? 'italic' : 'normal', x: w.x + (w.width - width) / 2, width };
+  }
+  const em = w.fontSizePx;
+  const top = w.y - w.ascent - em * 0.1;
+  const full = w.ascent + w.descent + em * 0.2;
+  const n = gl.slices.length;
+  for (let k = 0; k < n; k++) {
+    c.save();
+    c.beginPath();
+    c.rect(Math.min(w.x, face.x) - em, top + (full * k) / n, Math.max(w.width, face.width) + 2 * em, full / n + 0.5);
+    c.clip();
+    drawWord(c, style, { ...face, x: face.x + gl.slices[k]! * em }, st, ink, unit, allowShadow, halo);
+    c.restore();
+  }
 }
 
 function wordRect(w: LaidOutWord, padX: number, padY: number) {

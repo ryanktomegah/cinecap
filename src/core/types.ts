@@ -288,6 +288,8 @@ export interface StyleOptions {
   /** Margins (fractions of the frame) captions must stay out of, e.g. a social app's buttons and
    *  description at the bottom and right of 9:16 video. Unset = the placement's own margins. */
   safeArea?: SafeArea;
+  /** Key-word effects: 'invert', 'bar', 'glitch', 'mono' (see render/fx.ts). [none] */
+  fx?: Array<'invert' | 'bar' | 'glitch' | 'mono'>;
 }
 
 export interface SafeArea {

@@ -69,6 +69,8 @@ export function depthBlocked(style: StyleOptions, w: LaidOutWord): string | null
   // A background box in front of a word that sits behind the speaker reads as broken layering:
   // that look stays in front. (A highlight pill is drawn on its word's layer, so it goes along.)
   if (style.textBg.enabled) return 'text background';
+  // The negative must show the picture the word sits on, the person included.
+  if (w.tier === 'key' && style.fx?.includes('invert')) return 'invert effect';
   return null;
 }
 

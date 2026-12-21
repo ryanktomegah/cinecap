@@ -22,6 +22,8 @@ import { captionBounds, visibleGroups, type PxRect } from './draw.js';
 import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
+import { hasFx, monoSaturation, barSpan, glitchFrame } from './fx.js';
+import { groupStyle } from './animate.js';
 
 export interface EncodeOptions {
   output: string;
@@ -179,7 +181,7 @@ interface DrawPool {
 async function startDrawPool(
   n: number,
   feeder: Worker,
-  init: { timeline: Timeline; box: PxRect; plan: DepthPlan | null; mattesRef: MatteRef | null; ghost: GhostPlan | null },
+  init: { timeline: Timeline; box: PxRect; plan: DepthPlan | null; mattesRef: MatteRef | null; ghost: GhostPlan | null; invert: boolean },
   onDrawn: (ms: number) => void,
   onError: (e: Error) => void,
   fingerprint: string | null,
@@ -340,13 +342,18 @@ export function ffmpegArgs(
     box?: PxRect;
     /** .mov overlays: encode with prores_videotoolbox instead of prores_ks. */
     proresHw?: boolean;
+    /** Burn: frames carry an invert mask under the caption rectangle (double height). */
+    invert?: boolean;
+    /** Burn: ffmpeg hue saturation expression (black-and-white moments). */
+    mono?: string;
   },
 ): string[] {
   const { width: W, height: H } = timeline.video;
   const box = o.box ?? { x: 0, y: 0, w: W, h: H };
   const full = box.x === 0 && box.y === 0 && box.w === W && box.h === H;
   const rate = fpsRational(timeline.video.fps);
-  const raw = ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${box.w}x${box.h}`, '-framerate', rate, '-i', 'pipe:0'];
+  const inv = o.mode === 'burn' && o.invert === true;
+  const raw = ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${box.w}x${inv ? box.h * 2 : box.h}`, '-framerate', rate, '-i', 'pipe:0'];
   const dur = ['-t', (o.durMs / 1000).toFixed(3)];
   const args = ['-hide_banner', '-loglevel', 'error', '-y'];
 
@@ -387,10 +394,17 @@ export function ffmpegArgs(
   // 8.1), so straight pixels are piped and composited with the straight "over".
   const toRgb = `scale=in_color_matrix=${m}:in_range=tv:out_range=pc,format=gbrp`;
   const toYuv = `scale=in_range=pc:out_color_matrix=${m}:out_range=tv,format=yuv420p`;
+  const hue = o.mono ? `,hue=s='${o.mono}'` : '';
+  // Invert: the bottom half of each piped frame is a mask; the video's negative shows through it.
+  const capIn = inv
+    ? `[1:v]split[c1][c2];[c1]crop=${box.w}:${box.h}:0:0,${STRAIGHT}[cap];[c2]crop=${box.w}:${box.h}:0:${box.h},alphaextract[mk];` +
+      `[base0]split[b1][b2];[b2]negate,format=gbrp[ng];[ng][mk]alphamerge[na];[b1][na]overlay=0:0:format=gbrp[base];`
+    : `[1:v]${STRAIGHT}[cap];`;
+  const baseOut = inv ? '[base0];' : '[base];';
   const graph =
-    `[0:v]scale=in_color_matrix=${o.inMatrix ?? 'auto'}:in_range=auto:out_color_matrix=${m}:out_range=tv,format=yuv420p,setpts=PTS-STARTPTS` +
-    (full ? `,${toRgb}[base];` : `,split[full][src];[src]crop=${box.w}:${box.h}:${box.x}:${box.y},${toRgb}[base];`) +
-    `[1:v]${STRAIGHT}[cap];` +
+    `[0:v]scale=in_color_matrix=${o.inMatrix ?? 'auto'}:in_range=auto:out_color_matrix=${m}:out_range=tv,format=yuv420p,setpts=PTS-STARTPTS${hue}` +
+    (full ? `,${toRgb}${baseOut}` : `,split[full][src];[src]crop=${box.w}:${box.h}:${box.x}:${box.y},${toRgb}${baseOut}`) +
+    capIn +
     `[base][cap]overlay=0:0:format=gbrp:eof_action=pass:shortest=0,${toYuv}` +
     (full ? '[v]' : `[patch];[full][patch]overlay=${box.x}:${box.y}:format=yuv420:eof_action=pass[v]`);
   const audio =
@@ -421,6 +435,11 @@ function stateKey(timeline: Timeline, tMs: number): string {
     key += `|${g.id}:`;
     if (style.textBg.enabled) key += 'bg';
     for (const w of g.words) {
+      if (hasFx(style, w, 'bar')) key += `b${(barSpan(w, g, tMs, style) ?? []).map((v) => Math.round(v * 512)).join('/')}`;
+      if (hasFx(style, w, 'glitch')) {
+        const gl = glitchFrame(w, g, tMs);
+        key += gl ? `g${gl.face?.family ?? ''}${gl.slices.map((v) => Math.round(v * 512)).join('/')}` : '';
+      }
       const s = wordState(style, w, g, tMs);
       if (!s.visible) {
         key += '-';
@@ -453,6 +472,14 @@ export async function openTimelineMattes(ref: MatteRef): Promise<MatteSource> {
 }
 
 /** True when any word of the timeline may be drawn behind the speaker. */
+/** Does any key word use the 'invert' effect? */
+export function wantsInvert(timeline: Timeline): boolean {
+  return timeline.groups.some((g) => {
+    const s = groupStyle(timeline.style, g);
+    return g.words.some((w) => hasFx(s, w, 'invert'));
+  });
+}
+
 export function wantsDepth(timeline: Timeline): boolean {
   return timeline.groups.some((g) => g.words.some((w) => w.depth === 'behind'));
 }
@@ -525,8 +552,13 @@ async function renderFrames(
 
   // Draw and pipe only where captions can be (see captionBounds); 2x2 when there are none.
   const box = captionBounds(timeline) ?? { x: 0, y: 0, w: 2, h: 2 };
+  // Key-word effects that need the video's own pixels: burn only.
+  const invert = opts.mode === 'burn' && wantsInvert(timeline);
+  const mono = opts.mode === 'burn' ? monoSaturation(timeline, fromMs) : null;
   const args = ffmpegArgs(timeline, {
     box,
+    invert,
+    ...(mono ? { mono } : {}),
     output: opts.output,
     mode: opts.mode,
     crf: opts.crf ?? DEFAULT_CRF,
@@ -539,7 +571,7 @@ async function renderFrames(
     proresHw,
   });
 
-  const frameBytes = box.w * box.h * 4;
+  const frameBytes = box.w * box.h * 4 * (invert ? 2 : 1);
   const feeder = new Worker(FEEDER, { eval: true, workerData: { ffmpeg, args, frameBytes } });
   let stderrText = '';
   let inFlight = 0;
@@ -600,7 +632,7 @@ async function renderFrames(
       ? await startDrawPool(
           threads,
           feeder,
-          { timeline, box, plan: plan ?? null, mattesRef: ref, ghost },
+          { timeline, box, plan: plan ?? null, mattesRef: ref, ghost, invert },
           (ms) => (stats.drawMs += ms),
           (e) => {
             failure ??= e;
@@ -609,7 +641,7 @@ async function renderFrames(
           fingerprint,
         )
       : null;
-  const draw = pool ? null : frameDrawer(timeline, box, plan && mattes ? { plan, mattes } : undefined, ghost ?? undefined);
+  const draw = pool ? null : frameDrawer(timeline, box, plan && mattes ? { plan, mattes } : undefined, ghost ?? undefined, invert);
   const queue = QUEUE_FRAMES + 2 * (pool?.workers.length ?? 0);
   let lastKey = '';
   let lastPct = -1;
