@@ -125,7 +125,7 @@ program
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
   .option('--fx <list>', 'key-word effects, comma list: invert (picture negative inside the letters), bar (a bar lands first), glitch (typeface flicker + slices)', fxList)
-  .option('--sfx [folder]', 'key-word sounds (glitch, whoosh on the bar, low hit on invert, soft pop otherwise): the bundled CC0 set, or a folder of whoosh/glitch/hit/pop files. Overlays get a separate .sound.wav')
+  .option('--sfx [folder]', 'sound mix: open/close hooks, a hit/glitch/whoosh/pop on effect words (8 s apart), typing and ticks on highlights between them. The bundled CC0 set, or your folder of those files. Overlays get a separate .sound.wav')
   .option('--music <file>', 'music bed: looped under the whole clip, faded in and out, ducked under the voice (dips while someone talks, swells in the pauses)')
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')

@@ -29,12 +29,12 @@ describe('key-word sounds', () => {
       word(1800, { index: 1, text: 'country,' }),
       word(2600, { index: 2, text: 'revolution.' }),
       word(4200, { index: 3, text: 'hard' }),
-      word(7000, { index: 4, text: 'innovate' }),
+      word(11000, { index: 4, text: 'innovate' }),
     ];
     const cues = sfxCues(timeline([group(1, ws)], ['invert']));
     for (let i = 1; i < cues.length; i++) expect(cues[i]!.atMs - cues[i - 1]!.atMs).toBeGreaterThanOrEqual(MIN_GAP_MS);
     // "revolution." (sentence end) wins its neighbourhood over the earlier "every" and "country,".
-    expect(cues.map((c) => c.atMs)).toEqual([2560, 6960]);
+    expect(cues.map((c) => c.atMs)).toEqual([2560, 10960]);
   });
 
   it('mixes the voice and delayed sounds without normalising the voice down', () => {
@@ -152,12 +152,12 @@ describe('key-word sounds', () => {
     expect(m.graph).toContain(`adelay=${Math.round(5000 - 600 / rate)}:all=1`);
   });
 
-  it('clicks on captions only when asked (style.sfxText)', () => {
+  it('plays the caption texture whenever the folder has it, unless style.sfxText is false', () => {
     const t = timeline([group(1, [word(1000, { tier: 'normal' })]), group(2, [word(4000, { tier: 'normal' })])], undefined);
     const kinds = new Set(['text'] as const);
-    expect(sfxCues(t, kinds)).toEqual([]);
-    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
-    expect(sfxCues(on, kinds).map((c) => c.kind)).toEqual(['text', 'text']);
+    expect(sfxCues(t, kinds).map((c) => c.kind)).toEqual(['text', 'text']);
+    const off = { ...t, style: { ...t.style, sfxText: false } } as Timeline;
+    expect(sfxCues(off, kinds)).toEqual([]);
   });
 
   it('directed by emotion: once a word names its sound, only named words play', () => {

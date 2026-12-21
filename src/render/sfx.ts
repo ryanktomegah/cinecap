@@ -46,7 +46,7 @@ export interface SfxCue {
  * Two sounds never start closer than this. The reference podcast edit: ~8 marked moments in its
  * first 25 s, then one every 5-10 s, over a constant music bed.
  */
-export const MIN_GAP_MS = 2500;
+export const MIN_GAP_MS = 8000;
 /**
  * Level of the sounds. Files are levelled by their loudest 50 ms (about -12 dBFS, high-passed: a
  * phone speaker plays nothing under ~200 Hz). In the reference, a sound peaks 8-12 dB over the
@@ -159,12 +159,12 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
 }
 
 /**
- * The texture layer (opt-in, style.sfxText): one quiet sound, the same each time, as each caption
+ * The texture layer (on unless style.sfxText is false): one quiet sound, the same each time, as each caption
  * pops up. It keeps a pulse between the hooks and beats, the job music would do; it stays well
  * under the voice and is left out wherever a bigger sound is already happening.
  */
 function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, kept: SfxCue[]): SfxCue[] {
-  if (!timeline.style.sfxText || !(kinds?.has('text') || kinds?.has('type'))) return kept;
+  if (timeline.style.sfxText === false || !(kinds?.has('text') || kinds?.has('type'))) return kept;
   const big = [...kept];
   const clear = (at: number) => big.every((k) => Math.abs(k.atMs - at) >= TEXT_GAP_MS);
   const out = [...kept];

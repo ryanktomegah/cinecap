@@ -7,32 +7,29 @@
   bright wall, light over a dark shirt), `bar` (a bar lands where the word goes and wipes away to
   reveal it), `glitch` (typeface flicker and sliced shake as the word lands). `invert` works in
   burned-in video only; overlays and the preview draw those words normally.
-- **`--sfx`: key-word sounds.** Each effect gets its sound, timed to the picture: a glitch stutter,
-  a whoosh as the bar wipes away, a hit under an inverted word, a pop on other key words. Sounds go
-  on punchlines first (sentence ends) and never two within 2.5 s. Levels were calibrated against a
-  professionally mixed podcast edit: each sound peaks about as loud as the voice's own peaks,
-  8-10 dB over the moment around it. Sounds are high-passed: phone speakers play nothing under
-  ~200 Hz. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude); `--sfx <folder>` uses
-  your own `whoosh`/`glitch`/`hit`/`pop` files.
-- **Sounds sit like an editor's.** Each sound file is measured: its loudest 50 ms sets its level
-  (any folder mixes evenly) and that peak lands on the picture's event (a whoosh that swells
-  0.5 s in starts 0.5 s early). Layers: `hit.wav` + `hit-sub.wav` play together. The mix is
-  limited at 4× oversampling, so AAC never pushes it over 0 dBFS.
-- **Sound recipes.** A kind can hold several stacks (`whoosh.wav` + layers, `whoosh.2.wav` +
-  layers…) that successive cues take in turn, and a folder can add `open` / `close` transitions:
-  the video opens on one as its first word lands and closes on a riser hit as its last word ends.
-- **A sound mix directed by emotion.** A word in a timeline JSON can name its own sound
-  (`"sound": "intro"`, a recipe in the folder). Once any word does, only those words play: an
-  opening hook, a tension, a release, an ending hook, and silence where nothing needs saying. A
-  sound rings until the next one takes over; the last one rings out.
-- **Three layers.** Hooks and beats (directed `sound`s) over a texture: with `style.sfxText` the
-  same quiet click on every caption (a semitone of movement at most, ~12 dB under the voice), the
-  pulse music would otherwise give. A folder with keystrokes (`type.wav`, `type.2.wav`…) types out each
-  highlighted word, one key per letter as it lands; captions without a highlight keep the click. Emotion names `intro`, `tension`, `release`, `outro` carry
-  their own levels.
-- **Sounds placed the way motion editors do.** Each reuse of a sound is pitch-shifted (so one
-  whoosh never repeats), whooshes are high-passed lighter, and booms ring for 3 s (the closing one
-  for longer). An optional click on each caption pop-up (`style.sfxText`, a folder's `text` file).
+- **`--sfx`: a sound mix in three layers, placed like an editor's.**
+  - *Hooks.* A folder's `open` plays as the first word lands and `close` as the last word ends:
+    the video opens on a short riser into a shutter and a ringing boom, and ends on a fast whoosh
+    into a boom. Whooshes belong at the start, the end and real transitions, never mid-sentence.
+  - *Beats.* Effect words get the big sound (`hit` on `invert`, `glitch` on `glitch`, `whoosh` on
+    `bar` when the folder has one, `pop` on other key words): punchlines first (sentence ends), at
+    least 8 s apart and 1 s clear of the hooks. A sound rings until the next one takes over.
+  - *Texture,* between them, on by default when the folder has the files (`style.sfxText: false`
+    turns it off): a long highlighted word gets a short burst of real typing (`type`, `type.2`…),
+    a short one (4 letters or fewer) a tick (`text`), never the same three times running; captions
+    with no highlight tick. A `typeline` (a fast typewriter) plays on a highlighted word from the
+    moment it lands until it ends, and stays rare: at most three in any 30 s, 7.5 s apart. The
+    texture sits about 10 dB under the voice.
+- **Directed sound.** A word in a timeline JSON can name its own sound (`"sound": "tension"`, a
+  recipe in the folder). Once any word does, the beats are only those words; hooks are named
+  (`intro`, `outro`) and the texture still plays around them. `intro`, `tension`, `release` and
+  `outro` carry their own levels.
+- **Recipes and placement.** A kind is a stack played together (`hit.wav` + `hit-riser.wav` +
+  `hit-boom.wav`); numbered stacks (`hit.2.wav`…) take turns. Each file is measured once: its
+  loudest 50 ms sets its level and lands on the picture's event (a typeline starts on it
+  instead). Every reuse is re-pitched (texture by a semitone at most) so nothing repeats,
+  whooshes and texture are high-passed, and the mix is limited at 4× oversampling so AAC never
+  passes 0 dBFS. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude).
 - **Effects behind the speaker.** The inversion now goes behind the person like bar and glitch
   already did: the person's matte cuts the negative too.
 - **Directed effects.** A word in a timeline JSON can carry its own `fx` (`["glitch"]`, `[]` for
