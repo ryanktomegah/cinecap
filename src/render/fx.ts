@@ -20,6 +20,7 @@ export type KeyFx = 'invert' | 'bar' | 'glitch';
 export const KEY_FX: readonly KeyFx[] = ['invert', 'bar', 'glitch'];
 
 export function hasFx(style: StyleOptions, w: LaidOutWord, fx: KeyFx): boolean {
+  if (w.fx) return w.fx.includes(fx); // directed: the word's own choice, whatever its tier
   return w.tier === 'key' && (style.fx?.includes(fx) ?? false);
 }
 

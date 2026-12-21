@@ -362,6 +362,11 @@ export interface LaidOutWord {
   /** May this word be drawn behind the speaker? Set by layout from style.depth; the renderer
    *  still applies the per-frame legibility guard. Optional (absent = front). */
   depth?: 'front' | 'behind';
+  /**
+   * This word's own key-word effects, overriding style.fx: a directed edit puts each effect on
+   * the one word it fits ([] = none, and no sound). Hand-set in a timeline JSON.
+   */
+  fx?: Array<'invert' | 'bar' | 'glitch'>;
   /** Index inside the group (reading order). */
   index: number;
 }

@@ -66,4 +66,9 @@ describe('key-word sounds', () => {
     expect(stem.graph).toContain('[0:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[vkey]');
     expect(stem.graph).toContain('[bed]amix=inputs=1');
   });
+
+  it('a directed word carries its own effect and sound; fx [] keeps a key word quiet', () => {
+    const ws = [word(1000, { index: 0, fx: ['glitch'] }), word(5000, { index: 1, fx: [] }), word(9000, { index: 2, tier: 'normal', fx: ['bar'] })];
+    expect(sfxCues(timeline([group(1, ws)], ['invert'])).map((c) => c.kind)).toEqual(['glitch', 'whoosh']);
+  });
 });

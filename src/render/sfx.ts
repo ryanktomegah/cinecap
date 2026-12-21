@@ -67,7 +67,8 @@ export function sfxCues(timeline: Timeline): SfxCue[] {
     const s = groupStyle(timeline.style, g);
     const lastKey = g.words.length - 1;
     for (const [i, w] of g.words.entries()) {
-      if (w.tier !== 'key') continue;
+      // Directed words (own fx) sound only when they carry an effect; otherwise key words do.
+      if (w.fx ? w.fx.length === 0 : w.tier !== 'key') continue;
       const appear = wordAppearMs(w, g);
       let cue: SfxCue;
       if (hasFx(s, w, 'glitch')) cue = { atMs: appear, kind: 'glitch', gain: GAIN.glitch };

@@ -14,6 +14,10 @@
   8-10 dB over the moment around it. Sounds are high-passed: phone speakers play nothing under
   ~200 Hz. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude); `--sfx <folder>` uses
   your own `whoosh`/`glitch`/`hit`/`pop` files.
+- **Directed effects.** A word in a timeline JSON can carry its own `fx` (`["glitch"]`, `[]` for
+  none), overriding `style.fx`: put each effect, and its sound, on the one word it fits, then
+  `cinecap render` the timeline. All effects on every key word reads as noise; one per idea reads
+  as editing.
 - **`--music <file>`: music bed.** Looped under the clip, faded in and out, bass cut, levelled and
   ducked under the voice by a sidechain compressor (about 7 dB under the voice in the pauses, as
   in the reference edit). Overlays write sounds and bed to `<output>.sound.wav`.
