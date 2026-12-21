@@ -44,7 +44,7 @@ describe('key-word sounds', () => {
       files,
       { fromMs: 400, durMs: 5000, firstInput: 2, voice: '0:a:0' },
     )!;
-    expect(m.inputs).toEqual(['-i', files.hit![0]]); // the pop at 9 s is outside the range
+    expect(m.inputs).toEqual(['-i', files.hit![0]![0]]); // the pop at 9 s is outside the range
     expect(m.graph).toContain('[2:a]');
     expect(m.graph).toContain('asplit=2');
     expect(m.graph).toContain('adelay=100:all=1');
@@ -87,7 +87,7 @@ describe('key-word sounds', () => {
   });
 
   it('lines each layer up by its peak and plays extra layers lower', () => {
-    const files = { hit: ['/s/hit.wav', '/s/hit-snap.wav'] };
+    const files = { hit: [['/s/hit.wav', '/s/hit-snap.wav']] };
     const info = { '/s/hit.wav': { peakMs: 300, gain: 1 }, '/s/hit-snap.wav': { peakMs: 50, gain: 1 } };
     const m = sfxMix([{ atMs: 2000, kind: 'hit', gain: 1 }], files, { fromMs: 0, durMs: 5000, firstInput: 2, voice: null, info })!;
     expect(m.inputs).toEqual(['-i', '/s/hit.wav', '-i', '/s/hit-snap.wav']);
@@ -102,7 +102,41 @@ describe('key-word sounds', () => {
     const d = mkdtempSync(join(tmpdir(), 'sfx-'));
     for (const n of ['hit.wav', 'hit-snap.wav', 'hitch.wav', 'whoosh_2.mp3', 'notes.txt']) writeFileSync(join(d, n), '');
     const f = sfxFiles(d);
-    expect(f.hit).toEqual([join(d, 'hit.wav'), join(d, 'hit-snap.wav')]);
-    expect(f.whoosh).toEqual([join(d, 'whoosh_2.mp3')]);
+    expect(f.hit).toEqual([[join(d, 'hit.wav'), join(d, 'hit-snap.wav')]]);
+    expect(f.whoosh).toEqual([[join(d, 'whoosh_2.mp3')]]);
+  });
+
+  it('finds numbered recipes and plays them in turn', () => {
+    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    for (const n of ['whoosh.wav', 'whoosh-air.wav', 'whoosh.2.wav', 'whoosh.2-gravel.wav', 'whoosh.3-drone.wav']) writeFileSync(join(d, n), '');
+    const f = sfxFiles(d);
+    expect(f.whoosh).toEqual([
+      [join(d, 'whoosh.wav'), join(d, 'whoosh-air.wav')],
+      [join(d, 'whoosh.2.wav'), join(d, 'whoosh.2-gravel.wav')],
+      [join(d, 'whoosh.3-drone.wav')],
+    ]);
+    const files = { whoosh: [['/a.wav'], ['/b.wav']] };
+    const cues = [1000, 4000, 7000].map((atMs) => ({ atMs, kind: 'whoosh' as const, gain: 1 }));
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 9000, firstInput: 2, voice: null })!;
+    expect(m.inputs).toEqual(['-i', '/a.wav', '-i', '/b.wav']);
+    // a.wav plays at 1 s and 7 s, b.wav at 4 s.
+    expect(m.graph).toMatch(/\[2:a\][^;]*asplit=2/);
+    expect(m.graph).toMatch(/\[3:a\][^;]*asplit=1/);
+  });
+
+  it('opens and closes on transitions when the folder has them', () => {
+    const t = timeline([group(1, [
+      word(200, { text: 'We', tier: 'normal' }),
+      word(600, { index: 1, text: 'build', fx: ['bar'] }),
+      word(5000, { index: 2, text: 'everything.', fx: ['glitch'], endMs: 6000 }),
+    ])], undefined);
+    const plain = sfxCues(t).map((c) => c.kind);
+    expect(plain).not.toContain('open');
+    const cues = sfxCues(t, new Set(['open', 'close', 'whoosh', 'glitch'] as const));
+    expect(cues[0]).toMatchObject({ kind: 'open' });
+    expect(cues[0]!.atMs).toBeLessThanOrEqual(200);
+    expect(cues.at(-1)).toMatchObject({ kind: 'close', atMs: 6000 });
+    // The bar's whoosh is within 1 s of the opening: the transition carries that moment.
+    expect(cues.map((c) => c.kind)).toEqual(['open', 'glitch', 'close']);
   });
 });

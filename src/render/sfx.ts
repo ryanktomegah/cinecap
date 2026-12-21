@@ -28,8 +28,8 @@ import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
 import { barTimes, hasFx } from './fx.js';
 
-export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop';
-export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop'];
+export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop' | 'open' | 'close';
+export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop', 'open', 'close'];
 
 export interface SfxCue {
   /** The picture's event (word lands, bar wipes), in timeline ms: each sound's peak lines up here. */
@@ -50,7 +50,9 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 2;
-const GAIN: Record<SfxKind, number> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8 };
+const GAIN: Record<SfxKind, number> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1 };
+/** A word's sound keeps this far from the opening and closing transitions. */
+const TRANSITION_GAP_MS = 1000;
 /** Extra layers of a kind (hit-snap.wav…) sit under the main file. */
 const LAYER_GAIN = 0.6;
 /** Level every file's loudest 50 ms to this before SFX_LEVEL. */
@@ -70,9 +72,25 @@ function punch(text: string, lastInCaption: boolean): number {
   return p;
 }
 
-/** Sound cues for the timeline, sorted: the strongest key words, at least MIN_GAP_MS apart. */
-export function sfxCues(timeline: Timeline): SfxCue[] {
+/**
+ * Sound cues for the timeline, sorted: the strongest key words, at least MIN_GAP_MS apart. With
+ * `kinds` holding 'open' / 'close' (a folder that has them), the video opens on a transition as
+ * its first word lands and closes on one as its last word ends: an editor's "riser hit into the
+ * next scene". Those always play; word sounds keep TRANSITION_GAP_MS away from them.
+ */
+export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<SfxKind>): SfxCue[] {
   const all: Array<SfxCue & { rank: number }> = [];
+  const fixed: SfxCue[] = [];
+  const shown = timeline.groups.filter((g) => g.words.length);
+  if (kinds?.has('open') && shown.length) {
+    const g = shown[0]!;
+    fixed.push({ atMs: Math.max(0, Math.round(wordAppearMs(g.words[0]!, g))), kind: 'open', gain: GAIN.open });
+  }
+  if (kinds?.has('close') && shown.length) {
+    const g = shown[shown.length - 1]!;
+    const w = g.words[g.words.length - 1]!;
+    fixed.push({ atMs: Math.round(Math.min(g.endMs, w.endMs)), kind: 'close', gain: GAIN.close });
+  }
   for (const g of timeline.groups) {
     const s = groupStyle(timeline.style, g);
     const lastKey = g.words.length - 1;
@@ -92,8 +110,10 @@ export function sfxCues(timeline: Timeline): SfxCue[] {
   all.sort((a, b) => b.rank - a.rank || a.atMs - b.atMs);
   const kept: SfxCue[] = [];
   for (const { rank: _rank, ...c } of all) {
+    if (fixed.some((f) => Math.abs(f.atMs - c.atMs) < TRANSITION_GAP_MS)) continue;
     if (kept.every((k) => Math.abs(k.atMs - c.atMs) >= MIN_GAP_MS)) kept.push({ ...c, atMs: Math.max(0, Math.round(c.atMs)) });
   }
+  kept.push(...fixed);
   return kept.sort((a, b) => a.atMs - b.atMs);
 }
 
@@ -111,22 +131,34 @@ export function bundledSfxDir(): string {
 }
 
 /**
- * The sound files for each kind found in `dir` (bundled when undefined): `kind.ext` first, then
- * its layers `kind-*.ext` / `kind_*.ext`, by name.
+ * The sound recipes for each kind found in `dir` (bundled when undefined). A recipe is a stack of
+ * files played together: its main file `kind.ext`, then its layers `kind-*.ext` by name. A kind
+ * can have several recipes, numbered `kind.2.ext` (+ `kind.2-*.ext`)…: successive cues of that
+ * kind take them in turn, so three bar wipes don't sound the same.
  */
-export function sfxFiles(dir?: string): Partial<Record<SfxKind, string[]>> {
+export function sfxFiles(dir?: string): Partial<Record<SfxKind, string[][]>> {
   const root = dir ?? bundledSfxDir();
   if (!existsSync(root)) throw new Error(`Sound folder not found: ${root}`);
-  const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e)));
-  const out: Partial<Record<SfxKind, string[]>> = {};
+  const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e))).sort();
+  const out: Partial<Record<SfxKind, string[][]>> = {};
   for (const k of SFX_KINDS) {
-    const base = (n: string) => n.slice(0, n.lastIndexOf('.')).toLowerCase();
-    const main = names.filter((n) => base(n) === k);
-    const layers = names.filter((n) => /^[-_ ]/.test(base(n).slice(k.length)) && base(n).startsWith(k)).sort();
-    const all = [...main.slice(0, 1), ...layers].map((n) => join(root, n));
-    if (all.length) out[k] = all;
+    const recipes = new Map<number, { main?: string; layers: string[] }>();
+    for (const n of names) {
+      const m = /^([a-z]+)(?:\.(\d+))?([-_ ].*)?$/.exec(n.slice(0, n.lastIndexOf('.')).toLowerCase());
+      if (!m || m[1] !== k) continue;
+      const v = Number(m[2] ?? 1);
+      const r = recipes.get(v) ?? { layers: [] };
+      if (m[3]) r.layers.push(join(root, n));
+      else r.main ??= join(root, n);
+      recipes.set(v, r);
+    }
+    const stacks = [...recipes.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, r]) => [...(r.main ? [r.main] : []), ...r.layers])
+      .filter((st) => st.length);
+    if (stacks.length) out[k] = stacks;
   }
-  if (Object.keys(out).length === 0) throw new Error(`No sounds in ${root}: expected whoosh, glitch, hit or pop (.wav/.ogg/.mp3/.m4a/.flac)`);
+  if (Object.keys(out).length === 0) throw new Error(`No sounds in ${root}: expected whoosh, glitch, hit, pop, open or close (.wav/.ogg/.mp3/.m4a/.flac)`);
   return out;
 }
 
@@ -181,7 +213,7 @@ export const BED_LUFS = -20.5;
  */
 export function sfxMix(
   cues: SfxCue[],
-  files: Partial<Record<SfxKind, string[]>>,
+  files: Partial<Record<SfxKind, string[][]>>,
   o: {
     fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean;
     /** From analyzeSounds; a file without one plays from its start at unit gain. */
@@ -191,8 +223,12 @@ export function sfxMix(
   const fmt = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
   // One play per cue and layer: when it starts (its peak on the event) and how loud.
   const plays: Array<{ file: string; startMs: number; gain: number }> = [];
-  for (const c of cues) {
-    (files[c.kind] ?? []).forEach((file, layer) => {
+  const turn: Partial<Record<SfxKind, number>> = {};
+  for (const c of [...cues].sort((a, b) => a.atMs - b.atMs)) {
+    const recipes = files[c.kind] ?? [];
+    const n = turn[c.kind] ?? 0;
+    turn[c.kind] = n + 1;
+    (recipes.length ? recipes[n % recipes.length]! : []).forEach((file, layer) => {
       const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
       const startMs = c.atMs - o.fromMs - info.peakMs;
       if (startMs + info.peakMs < 0 || startMs >= o.durMs || info.gain === 0) return;
@@ -245,6 +281,6 @@ export function sfxMix(
   }
   const ins = mixIns.concat(labels);
   // normalize=0: amix would otherwise divide every input (the voice too) by the input count.
-  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,aresample=192000,alimiter=limit=0.72:level=false,aresample=48000[aout]`;
+  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,aresample=192000,alimiter=limit=0.63:level=false,aresample=48000[aout]`;
   return { inputs, graph: [...voice, ...parts, mix].join(';') };
 }

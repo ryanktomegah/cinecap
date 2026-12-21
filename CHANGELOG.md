@@ -18,6 +18,9 @@
   (any folder mixes evenly) and that peak lands on the picture's event (a whoosh that swells
   0.5 s in starts 0.5 s early). Layers: `hit.wav` + `hit-sub.wav` play together. The mix is
   limited at 4× oversampling, so AAC never pushes it over 0 dBFS.
+- **Sound recipes.** A kind can hold several stacks (`whoosh.wav` + layers, `whoosh.2.wav` +
+  layers…) that successive cues take in turn, and a folder can add `open` / `close` transitions:
+  the video opens on one as its first word lands and closes on a riser hit as its last word ends.
 - **Effects behind the speaker.** The inversion now goes behind the person like bar and glitch
   already did: the person's matte cuts the negative too.
 - **Directed effects.** A word in a timeline JSON can carry its own `fx` (`["glitch"]`, `[]` for
