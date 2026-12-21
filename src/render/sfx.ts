@@ -81,6 +81,8 @@ const TEXT_PITCH_STEPS = [0, 1, -1, 0, 1, 0, -1];
 const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, type: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
 const TEXT_GAP_MS = 600;
+/** A highlighted word this short ticks instead of being typed. */
+const TICK_MAX_LETTERS = 4;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -158,6 +160,12 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
   const big = [...kept];
   const clear = (at: number) => big.every((k) => Math.abs(k.atMs - at) >= TEXT_GAP_MS);
   const out = [...kept];
+  const run = { kind: '', n: 0 };
+  const push = (atMs: number, kind: string) => {
+    run.n = run.kind === kind ? run.n + 1 : 1;
+    run.kind = kind;
+    out.push({ atMs, kind, gain: GAIN[kind] ?? 1 });
+  };
   for (const g of timeline.groups) {
     if (!g.words.length) continue;
     // The highlighted words are typed out: a short burst of real typing as the word lands (the
@@ -168,13 +176,18 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
       for (const w of keys) {
         const at = Math.max(0, Math.round(wordAppearMs(w, g)));
         if (!clear(at)) continue;
-        out.push({ atMs: at, kind: 'type', gain: GAIN.type });
+        // Mixed, not mechanical: a long word is typed, a short punchy one ticks; and the same
+        // sound never plays three times running.
+        const letters = w.text.replace(/[^\p{L}\p{N}]/gu, '').length;
+        let kind: string = kinds.has('text') && letters <= TICK_MAX_LETTERS ? 'text' : 'type';
+        if (kinds.has('text') && run.kind === kind && run.n >= 2) kind = kind === 'text' ? 'type' : 'text';
+        push(at, kind);
       }
       continue;
     }
     if (!kinds.has('text')) continue;
     const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
-    if (clear(at)) out.push({ atMs: at, kind: 'text', gain: GAIN.text });
+    if (clear(at)) push(at, kinds.has('type') && run.kind === 'text' && run.n >= 2 ? 'type' : 'text');
   }
   return out;
 }

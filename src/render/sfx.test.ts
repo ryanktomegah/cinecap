@@ -193,7 +193,7 @@ describe('key-word sounds', () => {
 
   it('types out highlighted words (a burst of typing) and clicks captions without one', () => {
     const t = timeline([
-      group(1, [word(1000, { tier: 'normal' }), word(1300, { index: 1, text: 'AI!', tier: 'key', sound: undefined })]),
+      group(1, [word(1000, { tier: 'normal' }), word(1300, { index: 1, text: 'COUNTRY!', tier: 'key', sound: undefined })]),
       group(2, [word(4000, { tier: 'normal' })]),
       group(3, [word(9000, { text: 'END', sound: 'outro' })]),
     ], undefined);
@@ -202,5 +202,16 @@ describe('key-word sounds', () => {
     const typed = cues.filter((c) => c.kind === 'type').map((c) => c.atMs);
     expect(typed).toHaveLength(1); // one burst of typing for the highlighted word
     expect(cues.filter((c) => c.kind === 'text')).toHaveLength(1);
+  });
+
+  it('mixes ticks and typing: short highlights tick, long ones type, never three alike in a row', () => {
+    const w = (ms: number, text: string) => group(ms, [word(ms, { text, tier: 'key' })]);
+    const t = timeline([
+      w(1000, 'RESEARCHER'), w(2000, 'STUDENT'), w(3000, 'EVERYTHING'), w(4000, 'AI'), w(5000, 'TOP'),
+      w(6000, 'JOIN'), group(9000, [word(9000, { text: 'END', sound: 'outro' })]),
+    ], undefined);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    const kinds = sfxCues(on, new Set(['text', 'type', 'outro'])).map((c) => c.kind);
+    expect(kinds).toEqual(['type', 'type', 'text', 'text', 'type', 'text', 'outro']);
   });
 });
