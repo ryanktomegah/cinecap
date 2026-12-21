@@ -28,8 +28,8 @@ import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
 import { barTimes, hasFx } from './fx.js';
 
-export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop' | 'open' | 'close' | 'text';
-export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop', 'open', 'close', 'text'];
+export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop' | 'open' | 'close' | 'text' | 'type';
+export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop', 'open', 'close', 'text', 'type'];
 
 export interface SfxCue {
   /** The picture's event (word lands, bar wipes), in timeline ms: each sound's peak lines up here. */
@@ -51,7 +51,7 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3,
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.3,
   // The emotion vocabulary for directed mixes (word.sound): hooks at the voice's level, the
   // tension just under it, the release softer (hope, not a hit). Other names play at 1.
   intro: 1, tension: 1, release: 0.7, outro: 1,
@@ -78,9 +78,11 @@ const TAIL_FADE_S = 1.2;
 const PITCH_STEPS = [0, -2, 3, -4, 2, 5, -1, 4];
 const TEXT_PITCH_STEPS = [0, 1, -1, 0, 1, 0, -1];
 /** High-pass per kind (Hz): whooshes and text sounds read lighter without their low end. */
-const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, pop: 200 };
+const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, type: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
 const TEXT_GAP_MS = 600;
+/** Captions this long are typed (a keystroke per word) rather than clicked. */
+const TYPE_MIN_WORDS = 3;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -154,13 +156,23 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
  * under the voice and is left out wherever a bigger sound is already happening.
  */
 function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, kept: SfxCue[]): SfxCue[] {
-  if (!kinds?.has('text') || !timeline.style.sfxText) return kept;
+  if (!timeline.style.sfxText || !(kinds?.has('text') || kinds?.has('type'))) return kept;
+  const big = [...kept];
+  const clear = (at: number) => big.every((k) => Math.abs(k.atMs - at) >= TEXT_GAP_MS);
   const out = [...kept];
   for (const g of timeline.groups) {
     if (!g.words.length) continue;
+    // A caption of TYPE_MIN_WORDS or more is typed: a keystroke as each word appears (the
+    // folder's type, type.2… keys in turn). A shorter one, or a folder without keys, clicks.
+    if (kinds.has('type') && (g.words.length >= TYPE_MIN_WORDS || !kinds.has('text'))) {
+      for (const w of g.words) {
+        const at = Math.max(0, Math.round(wordAppearMs(w, g)));
+        if (clear(at)) out.push({ atMs: at, kind: 'type', gain: GAIN.type });
+      }
+      continue;
+    }
     const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
-    if (out.some((k) => Math.abs(k.atMs - at) < TEXT_GAP_MS)) continue;
-    out.push({ atMs: at, kind: 'text', gain: GAIN.text });
+    if (clear(at)) out.push({ atMs: at, kind: 'text', gain: GAIN.text });
   }
   return out;
 }
@@ -281,7 +293,7 @@ export function sfxMix(
     const n = turn[c.kind] ?? 0;
     turn[c.kind] = n + 1;
     // Texture stays consistent: only a semitone of movement, so it reads as one sound.
-    const steps = c.kind === 'text' ? TEXT_PITCH_STEPS : PITCH_STEPS;
+    const steps = c.kind === 'text' || c.kind === 'type' ? TEXT_PITCH_STEPS : PITCH_STEPS;
     const rate = 2 ** (steps[n % steps.length]! / 12);
     (recipes.length ? recipes[n % recipes.length]! : []).forEach((file, layer) => {
       const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };

@@ -27,7 +27,8 @@
   sound rings until the next one takes over; the last one rings out.
 - **Three layers.** Hooks and beats (directed `sound`s) over a texture: with `style.sfxText` the
   same quiet click on every caption (a semitone of movement at most, ~12 dB under the voice), the
-  pulse music would otherwise give. Emotion names `intro`, `tension`, `release`, `outro` carry
+  pulse music would otherwise give. A folder with keystrokes (`type.wav`, `type.2.wav`…) types captions of
+  three words or more, a key per word as it appears; shorter captions keep the click. Emotion names `intro`, `tension`, `release`, `outro` carry
   their own levels.
 - **Sounds placed the way motion editors do.** Each reuse of a sound is pitch-shifted (so one
   whoosh never repeats), whooshes are high-passed lighter, and booms ring for 3 s (the closing one

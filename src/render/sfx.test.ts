@@ -190,4 +190,13 @@ describe('key-word sounds', () => {
     // The first caption's click would land on the intro hook: left out.
     expect(sfxCues(on, new Set(['intro', 'text'])).map((c) => c.kind)).toEqual(['intro', 'text', 'text']);
   });
+
+  it('types long captions (a key per word) and clicks short ones', () => {
+    const t = timeline([
+      group(1, [word(1000, { tier: 'normal' }), word(1300, { index: 1, tier: 'normal' }), word(1600, { index: 2, tier: 'normal' })]),
+      group(2, [word(4000, { tier: 'normal' })]),
+    ], undefined);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    expect(sfxCues(on, new Set(['text', 'type'])).map((c) => c.kind)).toEqual(['type', 'type', 'type', 'text']);
+  });
 });
