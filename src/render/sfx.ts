@@ -81,9 +81,6 @@ const TEXT_PITCH_STEPS = [0, 1, -1, 0, 1, 0, -1];
 const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, type: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
 const TEXT_GAP_MS = 600;
-/** A highlighted word is typed out: one key per letter, this far apart, at most this many. */
-const TYPE_STEP_MS = 45;
-const TYPE_MAX_KEYS = 6;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -163,16 +160,15 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
   const out = [...kept];
   for (const g of timeline.groups) {
     if (!g.words.length) continue;
-    // The highlighted words are typed out: a keystroke per letter as the word lands (the
-    // folder's type, type.2… keys in turn). A caption with no highlight, or a folder without
+    // The highlighted words are typed out: a short burst of real typing as the word lands (the
+    // folder's type, type.2… takes in turn, cut from one recording so they sound like one hand). A caption with no highlight, or a folder without
     // keys, gets one click instead.
     const keys = kinds.has('type') ? g.words.filter((w) => w.tier === 'key' && !w.sound) : [];
     if (keys.length) {
       for (const w of keys) {
         const at = Math.max(0, Math.round(wordAppearMs(w, g)));
         if (!clear(at)) continue;
-        const letters = Math.min(TYPE_MAX_KEYS, w.text.replace(/[^\p{L}\p{N}]/gu, '').length);
-        for (let k = 0; k < letters; k++) out.push({ atMs: at + k * TYPE_STEP_MS, kind: 'type', gain: GAIN.type });
+        out.push({ atMs: at, kind: 'type', gain: GAIN.type });
       }
       continue;
     }

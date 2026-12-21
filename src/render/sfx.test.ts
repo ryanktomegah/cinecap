@@ -191,7 +191,7 @@ describe('key-word sounds', () => {
     expect(sfxCues(on, new Set(['intro', 'text'])).map((c) => c.kind)).toEqual(['intro', 'text', 'text']);
   });
 
-  it('types out highlighted words (a key per letter) and clicks captions without one', () => {
+  it('types out highlighted words (a burst of typing) and clicks captions without one', () => {
     const t = timeline([
       group(1, [word(1000, { tier: 'normal' }), word(1300, { index: 1, text: 'AI!', tier: 'key', sound: undefined })]),
       group(2, [word(4000, { tier: 'normal' })]),
@@ -200,8 +200,7 @@ describe('key-word sounds', () => {
     const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
     const cues = sfxCues(on, new Set(['text', 'type', 'outro']));
     const typed = cues.filter((c) => c.kind === 'type').map((c) => c.atMs);
-    expect(typed).toHaveLength(2); // A, I: the '!' is not typed
-    expect(typed[1]! - typed[0]!).toBe(45);
+    expect(typed).toHaveLength(1); // one burst of typing for the highlighted word
     expect(cues.filter((c) => c.kind === 'text')).toHaveLength(1);
   });
 });
