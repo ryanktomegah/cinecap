@@ -158,4 +158,25 @@ describe('key-word sounds', () => {
     const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
     expect(sfxCues(on, kinds).map((c) => c.kind)).toEqual(['text', 'text']);
   });
+
+  it('directed by emotion: once a word names its sound, only named words play', () => {
+    const t = timeline([group(1, [
+      word(1000, { text: 'AI', sound: 'intro' }),
+      word(3000, { index: 1, text: 'every', fx: ['bar'] }),
+      word(9000, { index: 2, text: 'proprietary,', sound: 'tension' }),
+    ])], ['bar']);
+    expect(sfxCues(t, new Set(['intro', 'tension', 'whoosh'])).map((c) => c.kind)).toEqual(['intro', 'tension']);
+    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    for (const n of ['intro.wav', 'intro-boom.wav', 'tension.wav']) writeFileSync(join(d, n), '');
+    expect(sfxFiles(d).intro).toEqual([[join(d, 'intro.wav'), join(d, 'intro-boom.wav')]]);
+  });
+
+  it('lets a sound ring until the next one, and the last one ring out', () => {
+    const files = { intro: [['/b.wav']], tension: [['/t.wav']] };
+    const info = { '/b.wav': { peakMs: 0, gain: 1 }, '/t.wav': { peakMs: 0, gain: 1 } };
+    const cues = [{ atMs: 1000, kind: 'intro', gain: 1 }, { atMs: 6000, kind: 'tension', gain: 1 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info })!;
+    expect(m.graph).toContain('atrim=0:5'); // intro rings 5 s, up to the tension
+    expect(m.graph).not.toMatch(/\[s1_0\][^;]*atrim=0:\d/); // the last sound is not cut early
+  });
 });

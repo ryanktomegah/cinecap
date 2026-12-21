@@ -23,7 +23,7 @@ import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
 import { hasFx, barSpan, glitchFrame } from './fx.js';
-import { analyzeSounds, sfxCues, sfxFiles, sfxMix, type SfxKind } from './sfx.js';
+import { analyzeSounds, sfxCues, sfxFiles, sfxMix } from './sfx.js';
 import { groupStyle } from './animate.js';
 
 export interface EncodeOptions {
@@ -569,7 +569,7 @@ async function renderFrames(
   // Key-word sounds: mixed under the voice in burn (inputs 0 = video, 1 = frames, 2+ = sounds).
   const sfxDir = timeline.style.sfx;
   const files = sfxDir ? sfxFiles(typeof sfxDir === 'string' ? sfxDir : undefined) : {};
-  const cues = sfxDir ? sfxCues(timeline, new Set(Object.keys(files) as SfxKind[])) : [];
+  const cues = sfxDir ? sfxCues(timeline, new Set(Object.keys(files))) : [];
   // Measure each sound once (peak time, level) so it lines up with the picture and mixes evenly.
   const info = cues.length ? await analyzeSounds(ffmpeg, Object.values(files).flat(2)) : {};
   const music = timeline.style.music;

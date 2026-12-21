@@ -34,7 +34,8 @@ export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop', 
 export interface SfxCue {
   /** The picture's event (word lands, bar wipes), in timeline ms: each sound's peak lines up here. */
   atMs: number;
-  kind: SfxKind;
+  /** A built-in kind, or a recipe a directed word names (word.sound). */
+  kind: string;
   /** Linear gain, before SFX_LEVEL. */
   gain: number;
 }
@@ -50,7 +51,7 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3 };
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3 };
 /** A word's sound keeps this far from the opening and closing transitions. */
 const TRANSITION_GAP_MS = 1000;
 /** Extra layers of a kind (hit-snap.wav…) sit under the main file. */
@@ -59,8 +60,10 @@ const LAYER_GAIN = 0.6;
 const NORM_DBFS = -12;
 /** Sounds are cut after this long (a ringing tail would sit under the next line). */
 const MAX_SOUND_S = 8;
-/** Under speech a ringing tail stops after this long: only the closing sound rings for long. */
-const TAIL_S: Partial<Record<SfxKind, number>> = { close: MAX_SOUND_S };
+/**
+ * A ringing tail lasts until the next sound (at least MID_TAIL_S): a boom carries the moment
+ * until something else takes over; the last sound rings out.
+ */
 const MID_TAIL_S = 3;
 /** Sounds that run past their tail fade over this long (booms are meant to ring). */
 const TAIL_FADE_S = 1.2;
@@ -70,7 +73,7 @@ const TAIL_FADE_S = 1.2;
  */
 const PITCH_STEPS = [0, -2, 3, -4, 2, 5, -1, 4];
 /** High-pass per kind (Hz): whooshes and text sounds read lighter without their low end. */
-const HIGH_PASS: Partial<Record<SfxKind, number>> = { whoosh: 100, glitch: 200, text: 300, pop: 200 };
+const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
 const TEXT_GAP_MS = 600;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
@@ -92,7 +95,16 @@ function punch(text: string, lastInCaption: boolean): number {
  * its first word lands and closes on one as its last word ends: an editor's "riser hit into the
  * next scene". Those always play; word sounds keep TRANSITION_GAP_MS away from them.
  */
-export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<SfxKind>): SfxCue[] {
+export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue[] {
+  // Directed by emotion: words that name their own sound, and only those, play.
+  const directed: SfxCue[] = [];
+  for (const g of timeline.groups) {
+    for (const w of g.words) {
+      if (!w.sound) continue;
+      directed.push({ atMs: Math.max(0, Math.round(wordAppearMs(w, g))), kind: w.sound, gain: GAIN[w.sound] ?? 1 });
+    }
+  }
+  if (directed.length) return directed.sort((a, b) => a.atMs - b.atMs);
   const all: Array<SfxCue & { rank: number }> = [];
   const fixed: SfxCue[] = [];
   const shown = timeline.groups.filter((g) => g.words.length);
@@ -163,12 +175,13 @@ export function bundledSfxDir(): string {
  * can have several recipes, numbered `kind.2.ext` (+ `kind.2-*.ext`)…: successive cues of that
  * kind take them in turn, so three bar wipes don't sound the same.
  */
-export function sfxFiles(dir?: string): Partial<Record<SfxKind, string[][]>> {
+export function sfxFiles(dir?: string): Record<string, string[][]> {
   const root = dir ?? bundledSfxDir();
   if (!existsSync(root)) throw new Error(`Sound folder not found: ${root}`);
   const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e))).sort();
-  const out: Partial<Record<SfxKind, string[][]>> = {};
-  for (const k of SFX_KINDS) {
+  const out: Record<string, string[][]> = {};
+  const stems = names.map((n) => /^([a-z]+)/.exec(n.toLowerCase())?.[1]).filter((k): k is string => !!k);
+  for (const k of new Set([...SFX_KINDS, ...stems])) {
     const recipes = new Map<number, { main?: string; layers: string[] }>();
     for (const n of names) {
       const m = /^([a-z]+)(?:\.(\d+))?([-_ ].*)?$/.exec(n.slice(0, n.lastIndexOf('.')).toLowerCase());
@@ -240,7 +253,7 @@ export const BED_LUFS = -20.5;
  */
 export function sfxMix(
   cues: SfxCue[],
-  files: Partial<Record<SfxKind, string[][]>>,
+  files: Record<string, string[][]>,
   o: {
     fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean;
     /** From analyzeSounds; a file without one plays from its start at unit gain. */
@@ -250,8 +263,11 @@ export function sfxMix(
   const fmt = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
   // One play per cue and layer: when it starts (its peak on the event) and how loud.
   const plays: Array<{ file: string; startMs: number; gain: number; rate: number; tail: number; hp?: number }> = [];
-  const turn: Partial<Record<SfxKind, number>> = {};
-  for (const c of [...cues].sort((a, b) => a.atMs - b.atMs)) {
+  const order = [...cues].sort((a, b) => a.atMs - b.atMs);
+  const turn: Record<string, number> = {};
+  for (const [ci, c] of order.entries()) {
+    const next = order[ci + 1];
+    const ring = next ? Math.max(MID_TAIL_S, (next.atMs - c.atMs) / 1000) : MAX_SOUND_S;
     const recipes = files[c.kind] ?? [];
     const n = turn[c.kind] ?? 0;
     turn[c.kind] = n + 1;
@@ -262,7 +278,7 @@ export function sfxMix(
       const startMs = c.atMs - o.fromMs - peak;
       if (startMs + peak < 0 || startMs >= o.durMs || info.gain === 0) return;
       const hp = HIGH_PASS[c.kind];
-      plays.push({ file, startMs, rate, tail: TAIL_S[c.kind] ?? MID_TAIL_S, ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
+      plays.push({ file, startMs, rate, tail: Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
     });
   }
   if (plays.length === 0 && !o.music) return null;

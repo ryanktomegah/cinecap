@@ -21,6 +21,10 @@
 - **Sound recipes.** A kind can hold several stacks (`whoosh.wav` + layers, `whoosh.2.wav` +
   layers…) that successive cues take in turn, and a folder can add `open` / `close` transitions:
   the video opens on one as its first word lands and closes on a riser hit as its last word ends.
+- **A sound mix directed by emotion.** A word in a timeline JSON can name its own sound
+  (`"sound": "intro"`, a recipe in the folder). Once any word does, only those words play: an
+  opening hook, a tension, a release, an ending hook, and silence where nothing needs saying. A
+  sound rings until the next one takes over; the last one rings out.
 - **Sounds placed the way motion editors do.** Each reuse of a sound is pitch-shifted (so one
   whoosh never repeats), whooshes are high-passed lighter, and booms ring for 3 s (the closing one
   for longer). An optional click on each caption pop-up (`style.sfxText`, a folder's `text` file).

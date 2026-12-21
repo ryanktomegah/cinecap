@@ -369,6 +369,12 @@ export interface LaidOutWord {
    * the one word it fits ([] = none, and no sound). Hand-set in a timeline JSON.
    */
   fx?: Array<'invert' | 'bar' | 'glitch'>;
+  /**
+   * This word's own sound: a recipe name from the sound folder (`intro`, `tension`…), played as
+   * the word lands. A sound mix is directed by emotion, not by effect: once any word carries one,
+   * only those words sound. Hand-set in a timeline JSON.
+   */
+  sound?: string;
   /** Index inside the group (reading order). */
   index: number;
 }
