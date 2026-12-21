@@ -44,4 +44,11 @@ describe('effect director', () => {
     directEffects(t);
     expect(fxOf(t)).toEqual(['-', 'glitch']);
   });
+
+  it('reads the role from the text when the look ran no director', () => {
+    const plain = (ms: number, text: string) => ({ ...cap(ms, 'plain', text), treatment: undefined }) as unknown as LaidOutGroup;
+    const t = tl([plain(0, 'revolution.'), plain(10000, 'why?'), plain(20000, '40%')]);
+    directEffects(t);
+    expect(fxOf(t)).toEqual(['invert', 'glitch', 'bar']);
+  });
 });

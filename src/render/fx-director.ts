@@ -36,6 +36,18 @@ function accentWord(g: LaidOutGroup): LaidOutWord | undefined {
 const landsHard = (w: LaidOutWord) => /[.!?,;:]["”’)]*$/.test(w.text);
 
 /**
+ * A caption's role when the look ran no director: read from the text itself. A question mark is
+ * a question, a digit or number word a stat, a key word that ends the sentence a punchline.
+ */
+function inferRole(g: LaidOutGroup, w: LaidOutWord): Treatment {
+  const text = g.words.map((x) => x.text).join(' ');
+  if (/\?/.test(text)) return 'question';
+  if (/\d|%|\b(hundred|thousand|million|billion|percent)\b/i.test(text)) return 'stat';
+  if (/[.!]["”’)]*$/.test(w.text)) return 'punch';
+  return 'plain';
+}
+
+/**
  * Picks key-word effects for the whole timeline, in place. Does nothing when any word already
  * carries its own `fx` (a hand-directed timeline wins). `allowed` limits the effects it may use.
  */
@@ -45,7 +57,7 @@ export function directEffects(timeline: Timeline, allowed: readonly KeyFx[] = ['
   for (const g of timeline.groups) {
     const w = accentWord(g);
     if (!w) continue;
-    const role = g.treatment ?? 'plain';
+    const role = g.treatment ?? inferRole(g, w);
     if (role === 'plain' && !landsHard(w)) continue;
     const at = wordAppearMs(w, g);
     const last = used[used.length - 1];
