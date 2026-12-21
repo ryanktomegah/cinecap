@@ -330,12 +330,12 @@ describe('caption placement across a cut', () => {
     const right = face(0.65, 0.2, 0.2, 0.4);
     const sc = scene(LANDSCAPE, 2000, (t) => t < 1000 ? [left] : [right], [1000]);
     const cue: CaptionGroup = {
-      id: 7, startMs: 950, endMs: 1800,
-      words: [{ text: 'meaning', startMs: 980, endMs: 1400, confidence: null, tier: 'key' }],
+      id: 7, startMs: 600, endMs: 1800,
+      words: [{ text: 'meaning', startMs: 630, endMs: 1400, confidence: null, tier: 'key' }],
     };
     const slices = planCaptionPlacement([cue], sc, 'auto');
-    expect(slices.map(({ group }) => [group.startMs, group.endMs])).toEqual([[950, 1000], [1000, 1800]]);
-    expect(slices.map(({ group }) => [group.animationStartMs, group.animationEndMs])).toEqual([[950, 1800], [950, 1800]]);
+    expect(slices.map(({ group }) => [group.startMs, group.endMs])).toEqual([[600, 1000], [1000, 1800]]);
+    expect(slices.map(({ group }) => [group.animationStartMs, group.animationEndMs])).toEqual([[600, 1800], [600, 1800]]);
     expect(slices.every(({ group }) => group.words === cue.words)).toBe(true);
     expect(new Set(slices.map(({ group }) => group.id)).size).toBe(2);
     expect(slices[0]!.region.align).toBe('left');
@@ -345,6 +345,20 @@ describe('caption placement across a cut', () => {
   });
 });
 
+
+describe('slivers at a cut', () => {
+  it('drops a frame-long piece instead of flashing the words in a new place', () => {
+    const left = face(0.15, 0.2, 0.2, 0.4);
+    const right = face(0.65, 0.2, 0.2, 0.4);
+    const sc = scene(LANDSCAPE, 2000, (t) => t < 1000 ? [left] : [right], [1000]);
+    const cue: CaptionGroup = {
+      id: 7, startMs: 200, endMs: 1040,
+      words: [{ text: 'meaning', startMs: 230, endMs: 900, confidence: null, tier: 'key' }],
+    };
+    const slices = planCaptionPlacement([cue], sc, 'auto');
+    expect(slices.map(({ group }) => [group.startMs, group.endMs])).toEqual([[200, 1000]]);
+  });
+});
 
 describe('portrait chest fallback', () => {
   it('offers a broad region below the chin without entering the right rail or bottom controls', () => {

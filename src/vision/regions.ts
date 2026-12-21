@@ -583,6 +583,9 @@ function portraitBodyRegion(seg: Segment, faces: Box[], safe: Safe): Region | un
   return avoidBoxes(body, [...faces, ...(seg.text ?? []), ...(seg.glyphs ?? []), ...(seg.objects ?? [])], 0.40, 0.075) ?? undefined;
 }
 
+/** A caption piece shorter than this, made by a cut at its edge, is dropped. */
+const MIN_SLICE_MS = 250;
+
 /** A spoken caption may occupy more than one shot, but every visual layout belongs to one
  * placement segment. Preserve the original words and animation timing across these slices. */
 export function planCaptionPlacement(
@@ -600,7 +603,12 @@ export function planCaptionPlacement(
   let nextId = groups.reduce((max, group) => Math.max(max, group.id), -1) + 1;
   const slices: CaptionPlacement[] = [];
   groups.forEach((group, sourceIndex) => {
-    const segments = plan.filter((seg) => seg.startMs < group.endMs && seg.endMs > group.startMs);
+    const overlap = (seg: Segment) => Math.min(group.endMs, seg.endMs) - Math.max(group.startMs, seg.startMs);
+    const touching = plan.filter((seg) => seg.startMs < group.endMs && seg.endMs > group.startMs);
+    // A cut right at a caption's edge would leave a sliver: the same words flashing somewhere
+    // else for a frame or two. The caption cuts with the shot instead; the sliver is dropped.
+    const kept = touching.filter((seg) => overlap(seg) >= MIN_SLICE_MS);
+    const segments = kept.length ? kept : touching.slice(0, 1);
     segments.forEach((seg, index) => {
       const startMs = Math.max(group.startMs, seg.startMs);
       const endMs = Math.min(group.endMs, seg.endMs);
