@@ -5,9 +5,8 @@
 ### New
 - **`--fx`: key-word effects.** `invert` (the picture's negative inside the letters: dark over a
   bright wall, light over a dark shirt), `bar` (a bar lands where the word goes and wipes away to
-  reveal it), `glitch` (typeface flicker and sliced shake as the word lands), `mono` (black and
-  white while a key line is on screen, at most every 8 s). `invert` and `mono` work in burned-in
-  video only; overlays and the preview draw those words normally.
+  reveal it), `glitch` (typeface flicker and sliced shake as the word lands). `invert` works in
+  burned-in video only; overlays and the preview draw those words normally.
 
 ## 0.2.0 (2026-12-20)
 

@@ -9,14 +9,15 @@
 //            slides away to the right.
 //   glitch : for its first 260 ms the word flickers through other typefaces while horizontal
 //            slices of it jump sideways, then it settles.
-//   mono   : the whole picture turns black and white while the word is on screen (at most once
-//            every 8 s, so it stays an event). Burn only (an ffmpeg hue expression).
+//
+// Picture effects (black and white, flashes, zooms) are video editing, not captions: they are
+// deliberately left out of cinecap for now.
 
-import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { groupStyle, groupVisibleFrom, wordAppearMs } from './animate.js';
+import type { LaidOutGroup, LaidOutWord, StyleOptions } from '../core/types.js';
+import { groupVisibleFrom, wordAppearMs } from './animate.js';
 
-export type KeyFx = 'invert' | 'bar' | 'glitch' | 'mono';
-export const KEY_FX: readonly KeyFx[] = ['invert', 'bar', 'glitch', 'mono'];
+export type KeyFx = 'invert' | 'bar' | 'glitch';
+export const KEY_FX: readonly KeyFx[] = ['invert', 'bar', 'glitch'];
 
 export function hasFx(style: StyleOptions, w: LaidOutWord, fx: KeyFx): boolean {
   return w.tier === 'key' && (style.fx?.includes(fx) ?? false);
@@ -79,43 +80,6 @@ export function glitchFrame(w: LaidOutWord, g: LaidOutGroup, tMs: number): Glitc
   const fade = 1 - step / (last + 1);
   const slices = Array.from({ length: 5 }, () => (r() < 0.55 ? (r() * 2 - 1) * 0.22 * fade : 0));
   return { face, slices };
-}
-
-// ── mono ────────────────────────────────────────────────────────────────────────────────────
-const MONO_GAP_MS = 8000;
-const MONO_FADE_S = 0.12;
-
-/** Spans (ms) during which the picture is black and white. */
-export function monoSpans(timeline: Timeline): Array<{ fromMs: number; toMs: number }> {
-  const out: Array<{ fromMs: number; toMs: number }> = [];
-  let last = -Infinity;
-  for (const g of timeline.groups) {
-    const style = groupStyle(timeline.style, g);
-    const w = g.words.find((x) => hasFx(style, x, 'mono'));
-    if (!w) continue;
-    const from = wordAppearMs(w, g);
-    if (from - last < MONO_GAP_MS) continue;
-    out.push({ fromMs: from, toMs: g.endMs });
-    last = from;
-  }
-  return out;
-}
-
-/**
- * ffmpeg `hue` saturation expression for the mono spans (t in seconds from the render start), or
- * null when there are none. Each span eases in and out over 120 ms.
- */
-export function monoSaturation(timeline: Timeline, fromMs: number): string | null {
-  const spans = monoSpans(timeline);
-  if (spans.length === 0) return null;
-  const f = MONO_FADE_S;
-  const terms = spans.map(({ fromMs: a, toMs: b }) => {
-    const s = ((a - fromMs) / 1000).toFixed(3);
-    const e = ((b - fromMs) / 1000).toFixed(3);
-    return `clip((t-${s})/${f},0,1)*clip((${e}-t)/${f},0,1)`;
-  });
-  // Quoted in the filtergraph (encode.ts), so its commas need no escaping.
-  return `1-min(1,${terms.join('+')})`;
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────────────────────

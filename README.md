@@ -128,7 +128,7 @@ The accent colour is picked from the footage (its strongest colour, lightened); 
 | `--font1`, `--font2`, `--font-file` | fonts for normal and key words; register your own TTF/OTF |
 | `--color`, `--no-accent` | one fixed colour, or no accent on key words |
 | `--accent yellow` | key-word and highlight colour (hex or yellow, white, orange, red, pink, green, blue, cyan, purple) instead of the one picked from the footage |
-| `--fx invert,bar,glitch,mono` (or `all`) | key-word effects: `invert` shows the picture's negative inside the letters, `bar` lands a bar that wipes away to reveal the word, `glitch` flickers typefaces and slices for a quarter second, `mono` turns the picture black and white on a key line (at most every 8 s). `invert` and `mono` need a burned-in video |
+| `--fx invert,bar,glitch` (or `all`) | key-word effects: `invert` shows the picture's negative inside the letters, `bar` lands a bar that wipes away to reveal the word, `glitch` flickers typefaces and slices for a quarter second. `invert` needs a burned-in video. One or two at a time reads best |
 | `--avoid` | what captions keep clear of besides faces: `text`, `objects`, `salient` (comma list), `all` or `none` |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
 | `--uniform`, `--single-line`, `--uppercase`, `--scale` | layout controls |

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
 import { DEFAULT_STYLE } from '../core/types.js';
-import { barSpan, glitchFrame, hasFx, monoSaturation, monoSpans } from './fx.js';
+import { barSpan, glitchFrame, hasFx } from './fx.js';
 import { ffmpegArgs } from './encode.js';
 
 const word = (over: Partial<LaidOutWord> = {}): LaidOutWord =>
@@ -59,26 +59,16 @@ describe('key-word effects', () => {
     expect(glitchFrame(w, g, appear + 260)).toBeNull();
   });
 
-  it('mono marks at most one moment every 8 s, eased in ffmpeg', () => {
-    const groups = [0, 3000, 9000].map((t, i) => group([word({ startMs: t + 100, endMs: t + 600 })], { id: i, startMs: t, endMs: t + 1000 }));
-    const tl = { style: style(['mono']), groups, video: { width: 1920, height: 1080, fps: 30, path: 'x.mp4' } } as unknown as Timeline;
-    expect(monoSpans(tl).map((s) => s.fromMs)).toEqual([60, 9060]);
-    const expr = monoSaturation(tl, 0)!;
-    expect(expr.startsWith('1-min(1,')).toBe(true);
-    expect(expr).toContain('clip((t-0.060)/0.12,0,1)');
-    expect(monoSaturation({ ...tl, style: DEFAULT_STYLE }, 0)).toBeNull();
-  });
-
   it('burn with invert pipes double-height frames and negates the video through the mask', () => {
     const tl = { style: DEFAULT_STYLE, groups: [], video: { width: 1920, height: 1080, fps: 30, path: 'x.mp4' } } as unknown as Timeline;
     const args = ffmpegArgs(tl, {
       output: 'o.mp4', mode: 'burn', crf: 15, preset: 'veryfast', fromMs: 0, durMs: 1000, audio: 'none', matrix: 'bt709',
-      box: { x: 100, y: 100, w: 400, h: 200 }, invert: true, mono: '1-min(1,0)',
+      box: { x: 100, y: 100, w: 400, h: 200 }, invert: true,
     });
     expect(args).toContain('400x400');
     const graph = args[args.indexOf('-filter_complex') + 1]!;
     expect(graph).toContain('alphaextract');
     expect(graph).toContain('negate');
-    expect(graph).toContain("hue=s='1-min(1,0)'");
+    expect(graph).not.toContain('hue=');
   });
 });

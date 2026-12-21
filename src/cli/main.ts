@@ -29,14 +29,14 @@ const ACCENT_NAMES: Record<string, string> = {
   yellow: '#FFD43B', white: '#FFFFFF', orange: '#FF9F1C', red: '#FF4D4D', pink: '#FF7AC6',
   green: '#4ADE80', blue: '#60A5FA', cyan: '#67E5FD', purple: '#B794F6',
 };
-function fxList(v: string): Array<'invert' | 'bar' | 'glitch' | 'mono'> {
-  const all = ['invert', 'bar', 'glitch', 'mono'] as const;
+function fxList(v: string): Array<'invert' | 'bar' | 'glitch'> {
+  const all = ['invert', 'bar', 'glitch'] as const;
   const list = v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
   if (list.length === 1 && list[0] === 'all') return [...all];
   for (const x of list) {
     if (!(all as readonly string[]).includes(x)) throw new InvalidArgumentError(`unknown effect "${x}" (use ${all.join(', ')} or all)`);
   }
-  return list as Array<'invert' | 'bar' | 'glitch' | 'mono'>;
+  return list as Array<'invert' | 'bar' | 'glitch'>;
 }
 const accentColour = (v: string) => ACCENT_NAMES[v.trim().toLowerCase()] ?? hex(v.trim());
 const collect = (v: string, prev: string[]) => [...prev, v];
@@ -124,7 +124,7 @@ program
   .option('--font2 <family>', 'font for key words')
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
-  .option('--fx <list>', 'key-word effects, comma list: invert (picture negative inside the letters), bar (a bar lands first), glitch (typeface flicker + slices), mono (picture turns black and white)', fxList)
+  .option('--fx <list>', 'key-word effects, comma list: invert (picture negative inside the letters), bar (a bar lands first), glitch (typeface flicker + slices)', fxList)
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
   .option('--uppercase', 'upper-case all words')

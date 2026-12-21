@@ -22,7 +22,7 @@ import { captionBounds, visibleGroups, type PxRect } from './draw.js';
 import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
-import { hasFx, monoSaturation, barSpan, glitchFrame } from './fx.js';
+import { hasFx, barSpan, glitchFrame } from './fx.js';
 import { groupStyle } from './animate.js';
 
 export interface EncodeOptions {
@@ -344,8 +344,6 @@ export function ffmpegArgs(
     proresHw?: boolean;
     /** Burn: frames carry an invert mask under the caption rectangle (double height). */
     invert?: boolean;
-    /** Burn: ffmpeg hue saturation expression (black-and-white moments). */
-    mono?: string;
   },
 ): string[] {
   const { width: W, height: H } = timeline.video;
@@ -394,7 +392,6 @@ export function ffmpegArgs(
   // 8.1), so straight pixels are piped and composited with the straight "over".
   const toRgb = `scale=in_color_matrix=${m}:in_range=tv:out_range=pc,format=gbrp`;
   const toYuv = `scale=in_range=pc:out_color_matrix=${m}:out_range=tv,format=yuv420p`;
-  const hue = o.mono ? `,hue=s='${o.mono}'` : '';
   // Invert: the bottom half of each piped frame is a mask; the video's negative shows through it.
   const capIn = inv
     ? `[1:v]split[c1][c2];[c1]crop=${box.w}:${box.h}:0:0,${STRAIGHT}[cap];[c2]crop=${box.w}:${box.h}:0:${box.h},alphaextract[mk];` +
@@ -402,7 +399,7 @@ export function ffmpegArgs(
     : `[1:v]${STRAIGHT}[cap];`;
   const baseOut = inv ? '[base0];' : '[base];';
   const graph =
-    `[0:v]scale=in_color_matrix=${o.inMatrix ?? 'auto'}:in_range=auto:out_color_matrix=${m}:out_range=tv,format=yuv420p,setpts=PTS-STARTPTS${hue}` +
+    `[0:v]scale=in_color_matrix=${o.inMatrix ?? 'auto'}:in_range=auto:out_color_matrix=${m}:out_range=tv,format=yuv420p,setpts=PTS-STARTPTS` +
     (full ? `,${toRgb}${baseOut}` : `,split[full][src];[src]crop=${box.w}:${box.h}:${box.x}:${box.y},${toRgb}${baseOut}`) +
     capIn +
     `[base][cap]overlay=0:0:format=gbrp:eof_action=pass:shortest=0,${toYuv}` +
@@ -552,13 +549,11 @@ async function renderFrames(
 
   // Draw and pipe only where captions can be (see captionBounds); 2x2 when there are none.
   const box = captionBounds(timeline) ?? { x: 0, y: 0, w: 2, h: 2 };
-  // Key-word effects that need the video's own pixels: burn only.
+  // The invert effect needs the video's own pixels: burn only.
   const invert = opts.mode === 'burn' && wantsInvert(timeline);
-  const mono = opts.mode === 'burn' ? monoSaturation(timeline, fromMs) : null;
   const args = ffmpegArgs(timeline, {
     box,
     invert,
-    ...(mono ? { mono } : {}),
     output: opts.output,
     mode: opts.mode,
     crf: opts.crf ?? DEFAULT_CRF,
