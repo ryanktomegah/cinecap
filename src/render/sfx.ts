@@ -28,8 +28,8 @@ import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
 import { barTimes, hasFx } from './fx.js';
 
-export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop' | 'open' | 'close';
-export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop', 'open', 'close'];
+export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop' | 'open' | 'close' | 'text';
+export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop', 'open', 'close', 'text'];
 
 export interface SfxCue {
   /** The picture's event (word lands, bar wipes), in timeline ms: each sound's peak lines up here. */
@@ -49,8 +49,8 @@ export const MIN_GAP_MS = 2500;
  * phone speaker plays nothing under ~200 Hz). In the reference, a sound peaks 8-12 dB over the
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
-export const SFX_LEVEL = 2;
-const GAIN: Record<SfxKind, number> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1 };
+export const SFX_LEVEL = 1.2;
+const GAIN: Record<SfxKind, number> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3 };
 /** A word's sound keeps this far from the opening and closing transitions. */
 const TRANSITION_GAP_MS = 1000;
 /** Extra layers of a kind (hit-snap.wav…) sit under the main file. */
@@ -58,7 +58,21 @@ const LAYER_GAIN = 0.6;
 /** Level every file's loudest 50 ms to this before SFX_LEVEL. */
 const NORM_DBFS = -12;
 /** Sounds are cut after this long (a ringing tail would sit under the next line). */
-const MAX_SOUND_S = 2.5;
+const MAX_SOUND_S = 8;
+/** Under speech a ringing tail stops after this long: only the closing sound rings for long. */
+const TAIL_S: Partial<Record<SfxKind, number>> = { close: MAX_SOUND_S };
+const MID_TAIL_S = 3;
+/** Sounds that run past their tail fade over this long (booms are meant to ring). */
+const TAIL_FADE_S = 1.2;
+/**
+ * Every reuse of a sound is pitch-shifted (semitones, in turn per kind), as an editor does with a
+ * pitch shifter so one whoosh never sounds repeated. Lower also means slower and longer.
+ */
+const PITCH_STEPS = [0, -2, 3, -4, 2, 5, -1, 4];
+/** High-pass per kind (Hz): whooshes and text sounds read lighter without their low end. */
+const HIGH_PASS: Partial<Record<SfxKind, number>> = { whoosh: 100, glitch: 200, text: 300, pop: 200 };
+/** A caption's text sound keeps this far from any other sound. */
+const TEXT_GAP_MS = 600;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -114,6 +128,19 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<SfxKind>): SfxCu
     if (kept.every((k) => Math.abs(k.atMs - c.atMs) >= MIN_GAP_MS)) kept.push({ ...c, atMs: Math.max(0, Math.round(c.atMs)) });
   }
   kept.push(...fixed);
+  // Text sounds (opt-in, style.sfxText): a light click as each caption pops up (the editor's
+  // "switch click" on text), left out wherever a bigger sound is already happening. Off by
+  // default: a click on every caption flattens the few moments that matter.
+  if (kinds?.has('text') && timeline.style.sfxText) {
+    const busy = [...kept];
+    for (const g of shown) {
+      const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
+      if (busy.some((k) => Math.abs(k.atMs - at) < TEXT_GAP_MS)) continue;
+      const c: SfxCue = { atMs: at, kind: 'text', gain: GAIN.text };
+      kept.push(c);
+      busy.push(c);
+    }
+  }
   return kept.sort((a, b) => a.atMs - b.atMs);
 }
 
@@ -222,17 +249,20 @@ export function sfxMix(
 ): { inputs: string[]; graph: string } | null {
   const fmt = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
   // One play per cue and layer: when it starts (its peak on the event) and how loud.
-  const plays: Array<{ file: string; startMs: number; gain: number }> = [];
+  const plays: Array<{ file: string; startMs: number; gain: number; rate: number; tail: number; hp?: number }> = [];
   const turn: Partial<Record<SfxKind, number>> = {};
   for (const c of [...cues].sort((a, b) => a.atMs - b.atMs)) {
     const recipes = files[c.kind] ?? [];
     const n = turn[c.kind] ?? 0;
     turn[c.kind] = n + 1;
+    const rate = 2 ** (PITCH_STEPS[n % PITCH_STEPS.length]! / 12);
     (recipes.length ? recipes[n % recipes.length]! : []).forEach((file, layer) => {
       const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
-      const startMs = c.atMs - o.fromMs - info.peakMs;
-      if (startMs + info.peakMs < 0 || startMs >= o.durMs || info.gain === 0) return;
-      plays.push({ file, startMs, gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
+      const peak = info.peakMs / rate;
+      const startMs = c.atMs - o.fromMs - peak;
+      if (startMs + peak < 0 || startMs >= o.durMs || info.gain === 0) return;
+      const hp = HIGH_PASS[c.kind];
+      plays.push({ file, startMs, rate, tail: TAIL_S[c.kind] ?? MID_TAIL_S, ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
     });
   }
   if (plays.length === 0 && !o.music) return null;
@@ -243,12 +273,15 @@ export function sfxMix(
   used.forEach((f, i) => {
     const mine = plays.filter((p) => p.file === f);
     const outs = mine.map((_, j) => `[s${i}_${j}]`);
-    parts.push(`[${o.firstInput + i}:a]${fmt},atrim=0:${MAX_SOUND_S},afade=t=out:st=${MAX_SOUND_S - 0.3}:d=0.3,asplit=${mine.length}${outs.join('')}`);
+    parts.push(`[${o.firstInput + i}:a]${fmt},atrim=0:${MAX_SOUND_S},afade=t=out:st=${MAX_SOUND_S - TAIL_FADE_S}:d=${TAIL_FADE_S},asplit=${mine.length}${outs.join('')}`);
     mine.forEach((p, j) => {
       const label = `[s${i}_${j}d]`;
       // A sound whose lead-in would start before the clip is cut at its front instead.
       const head = p.startMs < 0 ? `atrim=start=${(-p.startMs / 1000).toFixed(3)},asetpts=PTS-STARTPTS,` : '';
-      parts.push(`[s${i}_${j}]${head}adelay=${Math.max(0, Math.round(p.startMs))}:all=1,volume=${p.gain.toFixed(3)}${label}`);
+      const pitch = p.rate === 1 ? '' : `asetrate=${Math.round(48000 * p.rate)},aresample=48000,`;
+      const hp = p.hp ? `highpass=f=${p.hp},` : '';
+      const tail = p.tail < MAX_SOUND_S ? `afade=t=out:st=${(p.tail - 0.6).toFixed(2)}:d=0.6,atrim=0:${p.tail},` : '';
+      parts.push(`[s${i}_${j}]${pitch}${hp}${tail}${head}adelay=${Math.max(0, Math.round(p.startMs))}:all=1,volume=${p.gain.toFixed(3)}${label}`);
       labels.push(label);
     });
   });

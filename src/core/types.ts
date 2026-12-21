@@ -298,6 +298,8 @@ export interface StyleOptions {
   sfx?: boolean | string;
   /** Music bed: an audio file looped under the clip, ducked under the voice. [none] */
   music?: string;
+  /** With sfx: a light click as each caption pops up, from the folder's `text` file (off by default). */
+  sfxText?: boolean;
 }
 
 export interface SafeArea {

@@ -139,4 +139,23 @@ describe('key-word sounds', () => {
     // The bar's whoosh is within 1 s of the opening: the transition carries that moment.
     expect(cues.map((c) => c.kind)).toEqual(['open', 'glitch', 'close']);
   });
+
+  it('re-pitches each reuse and keeps its peak on the event', () => {
+    const files = { whoosh: [['/w.wav']] };
+    const info = { '/w.wav': { peakMs: 600, gain: 1 } };
+    const cues = [1000, 5000].map((atMs) => ({ atMs, kind: 'whoosh' as const, gain: 1 }));
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 9000, firstInput: 2, voice: null, info })!;
+    expect(m.graph).toContain('adelay=400:all=1'); // first use: original pitch
+    const rate = 2 ** (-2 / 12); // second use: two semitones down, slower, its peak later
+    expect(m.graph).toContain(`asetrate=${Math.round(48000 * rate)}`);
+    expect(m.graph).toContain(`adelay=${Math.round(5000 - 600 / rate)}:all=1`);
+  });
+
+  it('clicks on captions only when asked (style.sfxText)', () => {
+    const t = timeline([group(1, [word(1000, { tier: 'normal' })]), group(2, [word(4000, { tier: 'normal' })])], undefined);
+    const kinds = new Set(['text'] as const);
+    expect(sfxCues(t, kinds)).toEqual([]);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    expect(sfxCues(on, kinds).map((c) => c.kind)).toEqual(['text', 'text']);
+  });
 });
