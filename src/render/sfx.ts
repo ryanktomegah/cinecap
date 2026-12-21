@@ -71,6 +71,8 @@ const MAX_SOUND_S = 8;
  * until something else takes over; the last sound rings out.
  */
 const MID_TAIL_S = 3;
+/** The quiet layer: it never ends a ringing sound. */
+const TEXTURE = new Set(['text', 'type', 'typeline']);
 /** Sounds that run past their tail fade over this long (booms are meant to ring). */
 const TAIL_FADE_S = 1.2;
 /**
@@ -346,7 +348,8 @@ export function sfxMix(
   const order = [...cues].sort((a, b) => a.atMs - b.atMs);
   const turn: Record<string, number> = {};
   for (const [ci, c] of order.entries()) {
-    const next = order[ci + 1];
+    // A boom rings until the next big moment: the quiet texture plays over it, never cuts it.
+    const next = order.slice(ci + 1).find((n) => !TEXTURE.has(n.kind));
     const ring = next ? Math.max(MID_TAIL_S, (next.atMs - c.atMs) / 1000) : MAX_SOUND_S;
     const recipes = files[c.kind] ?? [];
     const n = turn[c.kind] ?? 0;

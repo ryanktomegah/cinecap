@@ -263,4 +263,12 @@ describe('key-word sounds', () => {
     expect(kinds).not.toContain('pop');
     expect(kinds).toContain('type');
   });
+
+  it('lets the opening hook ring over the texture, until the next big moment', () => {
+    const files = { open: [['/b.wav']], text: [['/t.wav']], hit: [['/h.wav']] };
+    const info = { '/b.wav': { peakMs: 0, gain: 1 }, '/t.wav': { peakMs: 0, gain: 1 }, '/h.wav': { peakMs: 0, gain: 1 } };
+    const cues = [{ atMs: 0, kind: 'open', gain: 1 }, { atMs: 1000, kind: 'text', gain: 1 }, { atMs: 7000, kind: 'hit', gain: 1 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info })!;
+    expect(m.graph).toContain('atrim=0:7,'); // rings 7 s, to the hit, not 1 s to the tick
+  });
 });
