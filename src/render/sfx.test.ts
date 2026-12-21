@@ -191,12 +191,17 @@ describe('key-word sounds', () => {
     expect(sfxCues(on, new Set(['intro', 'text'])).map((c) => c.kind)).toEqual(['intro', 'text', 'text']);
   });
 
-  it('types long captions (a key per word) and clicks short ones', () => {
+  it('types out highlighted words (a key per letter) and clicks captions without one', () => {
     const t = timeline([
-      group(1, [word(1000, { tier: 'normal' }), word(1300, { index: 1, tier: 'normal' }), word(1600, { index: 2, tier: 'normal' })]),
+      group(1, [word(1000, { tier: 'normal' }), word(1300, { index: 1, text: 'AI!', tier: 'key', sound: undefined })]),
       group(2, [word(4000, { tier: 'normal' })]),
+      group(3, [word(9000, { text: 'END', sound: 'outro' })]),
     ], undefined);
     const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
-    expect(sfxCues(on, new Set(['text', 'type'])).map((c) => c.kind)).toEqual(['type', 'type', 'type', 'text']);
+    const cues = sfxCues(on, new Set(['text', 'type', 'outro']));
+    const typed = cues.filter((c) => c.kind === 'type').map((c) => c.atMs);
+    expect(typed).toHaveLength(2); // A, I: the '!' is not typed
+    expect(typed[1]! - typed[0]!).toBe(45);
+    expect(cues.filter((c) => c.kind === 'text')).toHaveLength(1);
   });
 });
