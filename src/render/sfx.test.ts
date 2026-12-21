@@ -214,4 +214,18 @@ describe('key-word sounds', () => {
     const kinds = sfxCues(on, new Set(['text', 'type', 'outro'])).map((c) => c.kind);
     expect(kinds).toEqual(['type', 'type', 'text', 'text', 'type', 'text', 'outro']);
   });
+
+  it('runs a natural-speed typeline under every other typed caption, from its start, for its length', () => {
+    const cap = (ms: number) => group(ms, [word(ms, { text: 'RESEARCHER', tier: 'key' }), word(ms + 400, { index: 1, text: 'here', tier: 'normal' })]);
+    const t = timeline([cap(1000), cap(4000), group(9000, [word(9000, { text: 'END', sound: 'outro' })])], undefined);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    const cues = sfxCues(on, new Set(['text', 'type', 'typeline', 'outro']));
+    expect(cues.map((c) => c.kind)).toEqual(['typeline', 'type', 'outro']);
+    const line = cues[0]!;
+    expect(line.durMs).toBeGreaterThan(300);
+    const files = { typeline: [['/tl.wav']] };
+    const m = sfxMix([line], files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info: { '/tl.wav': { peakMs: 2000, gain: 1 } } })!;
+    expect(m.graph).toContain(`adelay=${line.atMs}:all=1`); // from its start, not its loudest key
+    expect(m.graph).toContain(`atrim=0:${line.durMs! / 1000}`);
+  });
 });

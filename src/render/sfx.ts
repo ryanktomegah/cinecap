@@ -36,6 +36,8 @@ export interface SfxCue {
   atMs: number;
   /** A built-in kind, or a recipe a directed word names (word.sound). */
   kind: string;
+  /** Plays from its start (not its peak) for this long, then fades: a typing run under a caption. */
+  durMs?: number;
   /** Linear gain, before SFX_LEVEL. */
   gain: number;
 }
@@ -51,7 +53,7 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6,
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6, typeline: 0.6,
   // The emotion vocabulary for directed mixes (word.sound): hooks at the voice's level, the
   // tension just under it, the release softer (hope, not a hit). Other names play at 1.
   intro: 1, tension: 1, release: 0.7, outro: 1,
@@ -78,7 +80,7 @@ const TAIL_FADE_S = 1.2;
 const PITCH_STEPS = [0, -2, 3, -4, 2, 5, -1, 4];
 const TEXT_PITCH_STEPS = [0, 1, -1, 0, 1, 0, -1];
 /** High-pass per kind (Hz): whooshes and text sounds read lighter without their low end. */
-const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, type: 300, pop: 200 };
+const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, type: 300, typeline: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
 const TEXT_GAP_MS = 600;
 /** A highlighted word this short ticks instead of being typed. */
@@ -161,17 +163,28 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
   const clear = (at: number) => big.every((k) => Math.abs(k.atMs - at) >= TEXT_GAP_MS);
   const out = [...kept];
   const run = { kind: '', n: 0 };
-  const push = (atMs: number, kind: string) => {
-    run.n = run.kind === kind ? run.n + 1 : 1;
-    run.kind = kind;
-    out.push({ atMs, kind, gain: GAIN[kind] ?? 1 });
+  const push = (atMs: number, kind: string, durMs?: number) => {
+    const family = kind === 'typeline' ? 'type' : kind;
+    run.n = run.kind === family ? run.n + 1 : 1;
+    run.kind = family;
+    out.push({ atMs, kind, gain: GAIN[kind] ?? 1, ...(durMs ? { durMs } : {}) });
   };
+  let line = false;
   for (const g of timeline.groups) {
     if (!g.words.length) continue;
-    // The highlighted words are typed out: a short burst of real typing as the word lands (the
-    // folder's type, type.2… takes in turn, cut from one recording so they sound like one hand). A caption with no highlight, or a folder without
-    // keys, gets one click instead.
+    // Otherwise the highlighted words are typed out: a short burst of real typing as the word
+    // lands (the folder's type, type.2… takes in turn). A caption with no highlight, or a folder
+    // without keys, gets one click instead.
     const keys = kinds.has('type') ? g.words.filter((w) => w.tier === 'key' && !w.sound) : [];
+    // Every other typed caption, a folder's typeline (a natural-speed typing take) runs under the
+    // whole caption instead, from its first word to its last: the caption is typed as it is said.
+    const typed = keys.some((w) => w.text.replace(/[^\p{L}\p{N}]/gu, '').length > TICK_MAX_LETTERS);
+    if (typed && kinds.has('typeline') && (line = !line)) {
+      const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
+      const last = g.words[g.words.length - 1]!;
+      if (clear(at)) push(at, 'typeline', Math.max(300, Math.round(Math.min(g.endMs, last.endMs)) - at));
+      continue;
+    }
     if (keys.length) {
       for (const w of keys) {
         const at = Math.max(0, Math.round(wordAppearMs(w, g)));
@@ -308,15 +321,15 @@ export function sfxMix(
     const n = turn[c.kind] ?? 0;
     turn[c.kind] = n + 1;
     // Texture stays consistent: only a semitone of movement, so it reads as one sound.
-    const steps = c.kind === 'text' || c.kind === 'type' ? TEXT_PITCH_STEPS : PITCH_STEPS;
+    const steps = c.kind === 'text' || c.kind === 'type' || c.kind === 'typeline' ? TEXT_PITCH_STEPS : PITCH_STEPS;
     const rate = 2 ** (steps[n % steps.length]! / 12);
     (recipes.length ? recipes[n % recipes.length]! : []).forEach((file, layer) => {
       const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
-      const peak = info.peakMs / rate;
+      const peak = c.durMs ? 0 : info.peakMs / rate;
       const startMs = c.atMs - o.fromMs - peak;
       if (startMs + peak < 0 || startMs >= o.durMs || info.gain === 0) return;
       const hp = HIGH_PASS[c.kind];
-      plays.push({ file, startMs, rate, tail: Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
+      plays.push({ file, startMs, rate, tail: c.durMs ? c.durMs / 1000 : Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
     });
   }
   if (plays.length === 0 && !o.music) return null;
@@ -334,7 +347,8 @@ export function sfxMix(
       const head = p.startMs < 0 ? `atrim=start=${(-p.startMs / 1000).toFixed(3)},asetpts=PTS-STARTPTS,` : '';
       const pitch = p.rate === 1 ? '' : `asetrate=${Math.round(48000 * p.rate)},aresample=48000,`;
       const hp = p.hp ? `highpass=f=${p.hp},` : '';
-      const tail = p.tail < MAX_SOUND_S ? `afade=t=out:st=${(p.tail - 0.6).toFixed(2)}:d=0.6,atrim=0:${p.tail},` : '';
+      const fade = Math.min(0.6, p.tail * 0.3);
+      const tail = p.tail < MAX_SOUND_S ? `afade=t=out:st=${(p.tail - fade).toFixed(2)}:d=${fade.toFixed(2)},atrim=0:${p.tail},` : '';
       parts.push(`[s${i}_${j}]${pitch}${hp}${tail}${head}adelay=${Math.max(0, Math.round(p.startMs))}:all=1,volume=${p.gain.toFixed(3)}${label}`);
       labels.push(label);
     });
