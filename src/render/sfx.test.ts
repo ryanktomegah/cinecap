@@ -271,4 +271,13 @@ describe('key-word sounds', () => {
     const m = sfxMix(cues, files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info })!;
     expect(m.graph).toContain('atrim=0:7,'); // rings 7 s, to the hit, not 1 s to the tick
   });
+
+  it('plays an opening riser whole: the hook moves later rather than cutting its build', () => {
+    const files = { open: [['/hit.wav', '/hit-riser.wav']] };
+    const info = { '/hit.wav': { peakMs: 0, gain: 1 }, '/hit-riser.wav': { peakMs: 2800, gain: 1 } };
+    const m = sfxMix([{ atMs: 100, kind: 'open', gain: 1 }], files, { fromMs: 0, durMs: 20000, firstInput: 2, voice: null, info })!;
+    expect(m.graph).not.toContain('atrim=start'); // nothing cut off the riser
+    expect(m.graph).toContain('adelay=0:all=1'); // the riser starts with the video
+    expect(m.graph).toContain('adelay=2800:all=1'); // the hit lands on its peak
+  });
 });

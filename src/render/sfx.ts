@@ -73,6 +73,8 @@ const MAX_SOUND_S = 8;
 const MID_TAIL_S = 3;
 /** The quiet layer: it never ends a ringing sound. */
 const TEXTURE = new Set(['text', 'type', 'typeline']);
+/** Hooks that open a video: their riser always plays whole. */
+const OPENING = new Set(['open', 'intro']);
 /** Sounds that run past their tail fade over this long (booms are meant to ring). */
 const TAIL_FADE_S = 1.2;
 /**
@@ -357,10 +359,16 @@ export function sfxMix(
     // Texture stays consistent: only a semitone of movement, so it reads as one sound.
     const steps = c.kind === 'text' || c.kind === 'type' || c.kind === 'typeline' ? TEXT_PITCH_STEPS : PITCH_STEPS;
     const rate = 2 ** (steps[n % steps.length]! / 12);
-    (recipes.length ? recipes[n % recipes.length]! : []).forEach((file, layer) => {
+    const stack = recipes.length ? recipes[n % recipes.length]! : [];
+    // An opening hook is never cut: when its riser has no room before the first word, the whole
+    // hook starts with the video and its hit lands where the riser peaks.
+    const late = OPENING.has(c.kind)
+      ? Math.max(0, ...stack.map((f) => (o.info?.[f]?.peakMs ?? 0) / rate - (c.atMs - o.fromMs)))
+      : 0;
+    stack.forEach((file, layer) => {
       const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
       const peak = c.durMs ? 0 : info.peakMs / rate;
-      const startMs = c.atMs - o.fromMs - peak;
+      const startMs = c.atMs - o.fromMs - peak + late;
       if (startMs + peak < 0 || startMs >= o.durMs || info.gain === 0) return;
       const hp = HIGH_PASS[c.kind];
       plays.push({ file, startMs, rate, tail: c.durMs ? c.durMs / 1000 : Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
