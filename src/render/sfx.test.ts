@@ -179,4 +179,15 @@ describe('key-word sounds', () => {
     expect(m.graph).toContain('atrim=0:5'); // intro rings 5 s, up to the tension
     expect(m.graph).not.toMatch(/\[s1_0\][^;]*atrim=0:\d/); // the last sound is not cut early
   });
+
+  it('keeps the texture layer under a directed mix, away from its moments', () => {
+    const t = timeline([
+      group(1, [word(1000, { text: 'AI', sound: 'intro' })]),
+      group(2, [word(4000, { tier: 'normal' })]),
+      group(3, [word(7000, { tier: 'normal' })]),
+    ], undefined);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    // The first caption's click would land on the intro hook: left out.
+    expect(sfxCues(on, new Set(['intro', 'text'])).map((c) => c.kind)).toEqual(['intro', 'text', 'text']);
+  });
 });

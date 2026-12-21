@@ -25,6 +25,10 @@
   (`"sound": "intro"`, a recipe in the folder). Once any word does, only those words play: an
   opening hook, a tension, a release, an ending hook, and silence where nothing needs saying. A
   sound rings until the next one takes over; the last one rings out.
+- **Three layers.** Hooks and beats (directed `sound`s) over a texture: with `style.sfxText` the
+  same quiet click on every caption (a semitone of movement at most, ~12 dB under the voice), the
+  pulse music would otherwise give. Emotion names `intro`, `tension`, `release`, `outro` carry
+  their own levels.
 - **Sounds placed the way motion editors do.** Each reuse of a sound is pitch-shifted (so one
   whoosh never repeats), whooshes are high-passed lighter, and booms ring for 3 s (the closing one
   for longer). An optional click on each caption pop-up (`style.sfxText`, a folder's `text` file).

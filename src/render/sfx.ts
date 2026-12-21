@@ -51,7 +51,11 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3 };
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3,
+  // The emotion vocabulary for directed mixes (word.sound): hooks at the voice's level, the
+  // tension just under it, the release softer (hope, not a hit). Other names play at 1.
+  intro: 1, tension: 1, release: 0.7, outro: 1,
+};
 /** A word's sound keeps this far from the opening and closing transitions. */
 const TRANSITION_GAP_MS = 1000;
 /** Extra layers of a kind (hit-snap.wav…) sit under the main file. */
@@ -72,6 +76,7 @@ const TAIL_FADE_S = 1.2;
  * pitch shifter so one whoosh never sounds repeated. Lower also means slower and longer.
  */
 const PITCH_STEPS = [0, -2, 3, -4, 2, 5, -1, 4];
+const TEXT_PITCH_STEPS = [0, 1, -1, 0, 1, 0, -1];
 /** High-pass per kind (Hz): whooshes and text sounds read lighter without their low end. */
 const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
@@ -104,7 +109,7 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
       directed.push({ atMs: Math.max(0, Math.round(wordAppearMs(w, g))), kind: w.sound, gain: GAIN[w.sound] ?? 1 });
     }
   }
-  if (directed.length) return directed.sort((a, b) => a.atMs - b.atMs);
+  if (directed.length) return withText(timeline, kinds, directed).sort((a, b) => a.atMs - b.atMs);
   const all: Array<SfxCue & { rank: number }> = [];
   const fixed: SfxCue[] = [];
   const shown = timeline.groups.filter((g) => g.words.length);
@@ -140,20 +145,24 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
     if (kept.every((k) => Math.abs(k.atMs - c.atMs) >= MIN_GAP_MS)) kept.push({ ...c, atMs: Math.max(0, Math.round(c.atMs)) });
   }
   kept.push(...fixed);
-  // Text sounds (opt-in, style.sfxText): a light click as each caption pops up (the editor's
-  // "switch click" on text), left out wherever a bigger sound is already happening. Off by
-  // default: a click on every caption flattens the few moments that matter.
-  if (kinds?.has('text') && timeline.style.sfxText) {
-    const busy = [...kept];
-    for (const g of shown) {
-      const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
-      if (busy.some((k) => Math.abs(k.atMs - at) < TEXT_GAP_MS)) continue;
-      const c: SfxCue = { atMs: at, kind: 'text', gain: GAIN.text };
-      kept.push(c);
-      busy.push(c);
-    }
+  return withText(timeline, kinds, kept).sort((a, b) => a.atMs - b.atMs);
+}
+
+/**
+ * The texture layer (opt-in, style.sfxText): one quiet sound, the same each time, as each caption
+ * pops up. It keeps a pulse between the hooks and beats, the job music would do; it stays well
+ * under the voice and is left out wherever a bigger sound is already happening.
+ */
+function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, kept: SfxCue[]): SfxCue[] {
+  if (!kinds?.has('text') || !timeline.style.sfxText) return kept;
+  const out = [...kept];
+  for (const g of timeline.groups) {
+    if (!g.words.length) continue;
+    const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
+    if (out.some((k) => Math.abs(k.atMs - at) < TEXT_GAP_MS)) continue;
+    out.push({ atMs: at, kind: 'text', gain: GAIN.text });
   }
-  return kept.sort((a, b) => a.atMs - b.atMs);
+  return out;
 }
 
 /** Absolute path of the bundled assets/sfx folder (works from src/ under tsx and from dist/). */
@@ -271,7 +280,9 @@ export function sfxMix(
     const recipes = files[c.kind] ?? [];
     const n = turn[c.kind] ?? 0;
     turn[c.kind] = n + 1;
-    const rate = 2 ** (PITCH_STEPS[n % PITCH_STEPS.length]! / 12);
+    // Texture stays consistent: only a semitone of movement, so it reads as one sound.
+    const steps = c.kind === 'text' ? TEXT_PITCH_STEPS : PITCH_STEPS;
+    const rate = 2 ** (steps[n % steps.length]! / 12);
     (recipes.length ? recipes[n % recipes.length]! : []).forEach((file, layer) => {
       const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
       const peak = info.peakMs / rate;
