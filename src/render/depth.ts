@@ -15,7 +15,6 @@
 
 import type { LaidOutGroup, LaidOutWord, MatteSource, StyleOptions, Timeline } from '../core/types.js';
 import { groupStyle, groupVisibleFrom, wordAppearMs, wordState } from './animate.js';
-import { hasFx } from './fx.js';
 
 /** Default largest share of a word's ink the speaker may cover. */
 export const DEPTH_MAX_COVER = 0.25;
@@ -70,8 +69,6 @@ export function depthBlocked(style: StyleOptions, w: LaidOutWord): string | null
   // A background box in front of a word that sits behind the speaker reads as broken layering:
   // that look stays in front. (A highlight pill is drawn on its word's layer, so it goes along.)
   if (style.textBg.enabled) return 'text background';
-  // The negative must show the picture the word sits on, the person included.
-  if (hasFx(style, w, 'invert')) return 'invert effect';
   return null;
 }
 

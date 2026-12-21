@@ -214,7 +214,9 @@ function drawGroups(
     const states = g.words.map((w) => wordState(ghostStyle(style, gp, w), w, g, tMs));
     const halo = gp ? g.words.map((w) => gp.words[String(w.index)]?.halo ?? 0) : undefined;
     const xf = exitFactor(g, tMs);
-    if (opts.depth && c.getTransform && INVERT_PASS !== 'mask') {
+    // Also in the invert mask pass: the person's matte cuts the negative the same way it cuts the
+    // ink, so an inverted word goes behind the speaker too.
+    if (opts.depth && c.getTransform) {
       // Overrides (preview) may switch a group to a look that keeps words in front.
       const strength = g.words.map((w, i) =>
         states[i]?.visible && !depthBlocked(style, w) ? depthStrength(opts.depth!.plan, g, w, tMs) : 0,

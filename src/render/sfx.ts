@@ -13,9 +13,15 @@
 //
 // The sounds come from a folder holding whoosh, glitch, hit and pop (.wav/.mp3/.ogg/.m4a/.flac):
 // the bundled assets/sfx (CC0, see its CREDITS.md) or the user's own. A kind with no file is
-// skipped.
+// skipped. Like an editor's timeline, a kind can be layered: `hit.wav` plus `hit-snap.wav`,
+// `hit-2.wav`... all play together (extra layers a little lower).
+//
+// Each file is measured once (analyzeSounds): its loudest 50 ms sets its gain, so any folder mixes
+// at the same level, and the moment of that peak is lined up with the picture's event (a whoosh
+// that peaks 0.5 s in starts 0.5 s before the bar moves), as editors align sounds.
 
-import { existsSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Timeline } from '../core/types.js';
@@ -26,7 +32,7 @@ export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop';
 export const SFX_KINDS: readonly SfxKind[] = ['whoosh', 'glitch', 'hit', 'pop'];
 
 export interface SfxCue {
-  /** When the sound starts, in timeline ms. */
+  /** The picture's event (word lands, bar wipes), in timeline ms: each sound's peak lines up here. */
   atMs: number;
   kind: SfxKind;
   /** Linear gain, before SFX_LEVEL. */
@@ -44,9 +50,13 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 2;
-/** A whoosh starts a little before the bar moves, so its swell meets the motion. */
-const WHOOSH_LEAD_MS = 40;
-const GAIN: Record<SfxKind, number> = { whoosh: 1, glitch: 0.45, hit: 1, pop: 0.8 };
+const GAIN: Record<SfxKind, number> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8 };
+/** Extra layers of a kind (hit-snap.wav…) sit under the main file. */
+const LAYER_GAIN = 0.6;
+/** Level every file's loudest 50 ms to this before SFX_LEVEL. */
+const NORM_DBFS = -12;
+/** Sounds are cut after this long (a ringing tail would sit under the next line). */
+const MAX_SOUND_S = 2.5;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -72,7 +82,7 @@ export function sfxCues(timeline: Timeline): SfxCue[] {
       const appear = wordAppearMs(w, g);
       let cue: SfxCue;
       if (hasFx(s, w, 'glitch')) cue = { atMs: appear, kind: 'glitch', gain: GAIN.glitch };
-      else if (hasFx(s, w, 'bar')) cue = { atMs: barTimes(w, g, s).leave - WHOOSH_LEAD_MS, kind: 'whoosh', gain: GAIN.whoosh };
+      else if (hasFx(s, w, 'bar')) cue = { atMs: barTimes(w, g, s).leave, kind: 'whoosh', gain: GAIN.whoosh };
       else if (hasFx(s, w, 'invert')) cue = { atMs: appear, kind: 'hit', gain: GAIN.hit };
       else cue = { atMs: appear, kind: 'pop', gain: GAIN.pop };
       all.push({ ...cue, rank: punch(w.text, i === lastKey) });
@@ -100,21 +110,66 @@ export function bundledSfxDir(): string {
   throw new Error('cinecap: bundled sounds folder (assets/sfx) not found');
 }
 
-/** The sound file for each kind found in `dir` (bundled when undefined). */
-export function sfxFiles(dir?: string): Partial<Record<SfxKind, string>> {
+/**
+ * The sound files for each kind found in `dir` (bundled when undefined): `kind.ext` first, then
+ * its layers `kind-*.ext` / `kind_*.ext`, by name.
+ */
+export function sfxFiles(dir?: string): Partial<Record<SfxKind, string[]>> {
   const root = dir ?? bundledSfxDir();
   if (!existsSync(root)) throw new Error(`Sound folder not found: ${root}`);
-  const out: Partial<Record<SfxKind, string>> = {};
+  const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e)));
+  const out: Partial<Record<SfxKind, string[]>> = {};
   for (const k of SFX_KINDS) {
-    const f = EXT.map((e) => join(root, k + e)).find((p) => existsSync(p));
-    if (f) out[k] = f;
+    const base = (n: string) => n.slice(0, n.lastIndexOf('.')).toLowerCase();
+    const main = names.filter((n) => base(n) === k);
+    const layers = names.filter((n) => /^[-_ ]/.test(base(n).slice(k.length)) && base(n).startsWith(k)).sort();
+    const all = [...main.slice(0, 1), ...layers].map((n) => join(root, n));
+    if (all.length) out[k] = all;
   }
   if (Object.keys(out).length === 0) throw new Error(`No sounds in ${root}: expected whoosh, glitch, hit or pop (.wav/.ogg/.mp3/.m4a/.flac)`);
   return out;
 }
 
+export interface SoundInfo {
+  /** When the file is loudest (50 ms window), ms from its start. */
+  peakMs: number;
+  /** Linear gain that brings that loudest 50 ms to NORM_DBFS. */
+  gain: number;
+}
+
+/** Measure each sound file once: where it peaks and how loud it is. */
+export async function analyzeSounds(ffmpeg: string, files: string[]): Promise<Record<string, SoundInfo>> {
+  const out: Record<string, SoundInfo> = {};
+  for (const f of [...new Set(files)]) {
+    const pcm = await new Promise<Buffer>((resolve, reject) =>
+      execFile(ffmpeg, ['-v', 'error', '-i', f, '-t', String(MAX_SOUND_S), '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'],
+        { encoding: 'buffer', maxBuffer: 1 << 24 }, (err, stdout) => (err ? reject(new Error(`Cannot read sound ${f}: ${err.message}`)) : resolve(stdout))),
+    );
+    out[f] = soundInfo(new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4)), 8000);
+  }
+  return out;
+}
+
+/** Loudest 50 ms of mono PCM: its time and the gain to bring it to NORM_DBFS. */
+export function soundInfo(x: Float32Array, sr: number): SoundInfo {
+  const win = Math.round(sr * 0.05);
+  const hop = Math.round(sr * 0.005);
+  let best = 0;
+  let at = 0;
+  for (let i = 0; i + win <= Math.max(win, x.length); i += hop) {
+    let e = 0;
+    for (let j = i; j < Math.min(x.length, i + win); j++) e += x[j]! * x[j]!;
+    const r = Math.sqrt(e / win);
+    if (r > best) [best, at] = [r, i + win / 2];
+  }
+  if (best <= 1e-6) return { peakMs: 0, gain: 0 };
+  return { peakMs: Math.round((at / sr) * 1000), gain: Math.min(16, 10 ** (NORM_DBFS / 20) / best) };
+}
+
 /** Music bed loudness before ducking (the voice of a typical clip sits near -16 LUFS). */
-export const BED_LUFS = -18;
+// Measured on the reference edit: the bed sits ~7.4 dB under the voice. The mix is limited at 4x
+// oversampling, since AAC encoding otherwise lifts inter-sample peaks over 0 dBFS.
+export const BED_LUFS = -20.5;
 
 /**
  * ffmpeg pieces that mix the cues, the music bed and the voice (when `voice` names its input
@@ -126,25 +181,38 @@ export const BED_LUFS = -18;
  */
 export function sfxMix(
   cues: SfxCue[],
-  files: Partial<Record<SfxKind, string>>,
-  o: { fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean },
+  files: Partial<Record<SfxKind, string[]>>,
+  o: {
+    fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean;
+    /** From analyzeSounds; a file without one plays from its start at unit gain. */
+    info?: Record<string, SoundInfo>;
+  },
 ): { inputs: string[]; graph: string } | null {
-  const live = cues
-    .map((c) => ({ ...c, at: c.atMs - o.fromMs }))
-    .filter((c) => files[c.kind] && c.at >= 0 && c.at < o.durMs);
-  if (live.length === 0 && !o.music) return null;
-  const kinds = SFX_KINDS.filter((k) => live.some((c) => c.kind === k));
-  const inputs = kinds.flatMap((k) => ['-i', files[k]!]);
   const fmt = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
+  // One play per cue and layer: when it starts (its peak on the event) and how loud.
+  const plays: Array<{ file: string; startMs: number; gain: number }> = [];
+  for (const c of cues) {
+    (files[c.kind] ?? []).forEach((file, layer) => {
+      const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
+      const startMs = c.atMs - o.fromMs - info.peakMs;
+      if (startMs + info.peakMs < 0 || startMs >= o.durMs || info.gain === 0) return;
+      plays.push({ file, startMs, gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
+    });
+  }
+  if (plays.length === 0 && !o.music) return null;
+  const used = [...new Set(plays.map((p) => p.file))];
+  const inputs = used.flatMap((f) => ['-i', f]);
   const parts: string[] = [];
   const labels: string[] = [];
-  kinds.forEach((k, i) => {
-    const mine = live.filter((c) => c.kind === k);
-    const outs = mine.map((_, j) => `[${k}${j}]`);
-    parts.push(`[${o.firstInput + i}:a]${fmt},asplit=${mine.length}${outs.join('')}`);
-    mine.forEach((c, j) => {
-      const label = `[${k}${j}d]`;
-      parts.push(`[${k}${j}]adelay=${Math.round(c.at)}:all=1,volume=${(c.gain * SFX_LEVEL).toFixed(3)}${label}`);
+  used.forEach((f, i) => {
+    const mine = plays.filter((p) => p.file === f);
+    const outs = mine.map((_, j) => `[s${i}_${j}]`);
+    parts.push(`[${o.firstInput + i}:a]${fmt},atrim=0:${MAX_SOUND_S},afade=t=out:st=${MAX_SOUND_S - 0.3}:d=0.3,asplit=${mine.length}${outs.join('')}`);
+    mine.forEach((p, j) => {
+      const label = `[s${i}_${j}d]`;
+      // A sound whose lead-in would start before the clip is cut at its front instead.
+      const head = p.startMs < 0 ? `atrim=start=${(-p.startMs / 1000).toFixed(3)},asetpts=PTS-STARTPTS,` : '';
+      parts.push(`[s${i}_${j}]${head}adelay=${Math.max(0, Math.round(p.startMs))}:all=1,volume=${p.gain.toFixed(3)}${label}`);
       labels.push(label);
     });
   });
@@ -164,7 +232,7 @@ export function sfxMix(
     const fadeOut = Math.min(1.5, dur / 4);
     inputs.push('-stream_loop', '-1', '-i', o.music);
     const bed =
-      `[${o.firstInput + kinds.length}:a]${fmt},atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS,` +
+      `[${o.firstInput + used.length}:a]${fmt},atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS,` +
       // High-pass first: the bed's bass muddies the voice and a phone cannot play it anyway; its
       // level is then set on what is heard.
       `highpass=f=120:poles=2,loudnorm=I=${BED_LUFS}:TP=-4:LRA=11,${fmt},` +
@@ -177,6 +245,6 @@ export function sfxMix(
   }
   const ins = mixIns.concat(labels);
   // normalize=0: amix would otherwise divide every input (the voice too) by the input count.
-  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,alimiter=limit=0.85:level=false[aout]`;
+  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,aresample=192000,alimiter=limit=0.72:level=false,aresample=48000[aout]`;
   return { inputs, graph: [...voice, ...parts, mix].join(';') };
 }

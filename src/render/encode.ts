@@ -23,7 +23,7 @@ import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
 import { hasFx, barSpan, glitchFrame } from './fx.js';
-import { sfxCues, sfxFiles, sfxMix } from './sfx.js';
+import { analyzeSounds, sfxCues, sfxFiles, sfxMix } from './sfx.js';
 import { groupStyle } from './animate.js';
 
 export interface EncodeOptions {
@@ -570,10 +570,12 @@ async function renderFrames(
   const sfxDir = timeline.style.sfx;
   const cues = sfxDir ? sfxCues(timeline) : [];
   const files = sfxDir ? sfxFiles(typeof sfxDir === 'string' ? sfxDir : undefined) : {};
+  // Measure each sound once (peak time, level) so it lines up with the picture and mixes evenly.
+  const info = cues.length ? await analyzeSounds(ffmpeg, Object.values(files).flat()) : {};
   const music = timeline.style.music;
   const sfx =
     opts.mode === 'burn' && (cues.length > 0 || music)
-      ? sfxMix(cues, files, { fromMs, durMs, firstInput: 2, voice: audio === 'none' ? null : '0:a:0', ...(music ? { music } : {}) })
+      ? sfxMix(cues, files, { fromMs, durMs, firstInput: 2, voice: audio === 'none' ? null : '0:a:0', info, ...(music ? { music } : {}) })
       : null;
   const args = ffmpegArgs(timeline, {
     box,
@@ -753,7 +755,7 @@ async function renderFrames(
     const probe = music ? await probeJson(ffprobe, timeline.video.path).catch(() => ({}) as { audio?: string }) : {};
     const key = music && probe.audio ? ['-ss', (fromMs / 1000).toFixed(3), '-i', timeline.video.path] : [];
     const stem = sfxMix(cues, files, {
-      fromMs, durMs, firstInput: key.length ? 1 : 0, voice: key.length ? '0:a:0' : null, voiceKeyOnly: true, ...(music ? { music } : {}),
+      fromMs, durMs, firstInput: key.length ? 1 : 0, voice: key.length ? '0:a:0' : null, voiceKeyOnly: true, info, ...(music ? { music } : {}),
     });
     if (stem) {
       const out = opts.output.slice(0, opts.output.length - extname(opts.output).length) + '.sound.wav';

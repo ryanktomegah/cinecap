@@ -72,3 +72,15 @@ describe('key-word effects', () => {
     expect(graph).not.toContain('hue=');
   });
 });
+
+describe('effects behind the speaker', () => {
+  it('keeps every effect free to go behind (only layout and boxes keep a word in front)', async () => {
+    const { depthBlocked } = await import('./depth.js');
+    const { DEFAULT_STYLE } = await import('../core/types.js');
+    const w = { text: 'OPEN', tier: 'key', depth: 'behind' } as never;
+    for (const fx of [['invert'], ['bar'], ['glitch']] as const) {
+      expect(depthBlocked({ ...DEFAULT_STYLE, fx: [...fx] }, w)).toBeNull();
+    }
+    expect(depthBlocked(DEFAULT_STYLE, { text: 'OPEN', tier: 'key' } as never)).toBe('layout keeps it in front');
+  });
+});

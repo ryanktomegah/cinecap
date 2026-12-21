@@ -14,6 +14,12 @@
   8-10 dB over the moment around it. Sounds are high-passed: phone speakers play nothing under
   ~200 Hz. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude); `--sfx <folder>` uses
   your own `whoosh`/`glitch`/`hit`/`pop` files.
+- **Sounds sit like an editor's.** Each sound file is measured: its loudest 50 ms sets its level
+  (any folder mixes evenly) and that peak lands on the picture's event (a whoosh that swells
+  0.5 s in starts 0.5 s early). Layers: `hit.wav` + `hit-sub.wav` play together. The mix is
+  limited at 4× oversampling, so AAC never pushes it over 0 dBFS.
+- **Effects behind the speaker.** The inversion now goes behind the person like bar and glitch
+  already did: the person's matte cuts the negative too.
 - **Directed effects.** A word in a timeline JSON can carry its own `fx` (`["glitch"]`, `[]` for
   none), overriding `style.fx`: put each effect, and its sound, on the one word it fits, then
   `cinecap render` the timeline. All effects on every key word reads as noise; one per idea reads

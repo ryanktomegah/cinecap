@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { MIN_GAP_MS, bundledSfxDir, sfxCues, sfxFiles, sfxMix } from './sfx.js';
+import { MIN_GAP_MS, bundledSfxDir, sfxCues, sfxFiles, sfxMix, soundInfo } from './sfx.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const word = (startMs: number, o: Partial<LaidOutWord> = {}): LaidOutWord =>
   ({ index: 0, text: 'word', tier: 'key', startMs, endMs: startMs + 300, x: 0, y: 0, width: 100, ascent: 40, descent: 10, ...o }) as unknown as LaidOutWord;
@@ -41,7 +44,7 @@ describe('key-word sounds', () => {
       files,
       { fromMs: 400, durMs: 5000, firstInput: 2, voice: '0:a:0' },
     )!;
-    expect(m.inputs).toEqual(['-i', files.hit]); // the pop at 9 s is outside the range
+    expect(m.inputs).toEqual(['-i', files.hit![0]]); // the pop at 9 s is outside the range
     expect(m.graph).toContain('[2:a]');
     expect(m.graph).toContain('asplit=2');
     expect(m.graph).toContain('adelay=100:all=1');
@@ -70,5 +73,36 @@ describe('key-word sounds', () => {
   it('a directed word carries its own effect and sound; fx [] keeps a key word quiet', () => {
     const ws = [word(1000, { index: 0, fx: ['glitch'] }), word(5000, { index: 1, fx: [] }), word(9000, { index: 2, tier: 'normal', fx: ['bar'] })];
     expect(sfxCues(timeline([group(1, ws)], ['invert'])).map((c) => c.kind)).toEqual(['glitch', 'whoosh']);
+  });
+
+  it('measures where a sound peaks and levels it', () => {
+    const sr = 8000;
+    const x = new Float32Array(sr); // 1 s: quiet, then a burst at 0.5 s
+    for (let i = 4000; i < 4400; i++) x[i] = 0.5 * Math.sin(i);
+    const info = soundInfo(x, sr);
+    expect(info.peakMs).toBeGreaterThan(480);
+    expect(info.peakMs).toBeLessThan(560);
+    expect(info.gain).toBeGreaterThan(0);
+    expect(soundInfo(new Float32Array(sr), sr).gain).toBe(0);
+  });
+
+  it('lines each layer up by its peak and plays extra layers lower', () => {
+    const files = { hit: ['/s/hit.wav', '/s/hit-snap.wav'] };
+    const info = { '/s/hit.wav': { peakMs: 300, gain: 1 }, '/s/hit-snap.wav': { peakMs: 50, gain: 1 } };
+    const m = sfxMix([{ atMs: 2000, kind: 'hit', gain: 1 }], files, { fromMs: 0, durMs: 5000, firstInput: 2, voice: null, info })!;
+    expect(m.inputs).toEqual(['-i', '/s/hit.wav', '-i', '/s/hit-snap.wav']);
+    expect(m.graph).toContain('adelay=1700:all=1'); // main hit starts 300 ms early
+    expect(m.graph).toContain('adelay=1950:all=1'); // snap layer starts 50 ms early
+    // A lead-in that would start before the clip is cut at its front.
+    const early = sfxMix([{ atMs: 100, kind: 'hit', gain: 1 }], files, { fromMs: 0, durMs: 5000, firstInput: 2, voice: null, info })!;
+    expect(early.graph).toContain('atrim=start=0.200');
+  });
+
+  it('finds layers in a folder: kind first, then kind-*', () => {
+    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    for (const n of ['hit.wav', 'hit-snap.wav', 'hitch.wav', 'whoosh_2.mp3', 'notes.txt']) writeFileSync(join(d, n), '');
+    const f = sfxFiles(d);
+    expect(f.hit).toEqual([join(d, 'hit.wav'), join(d, 'hit-snap.wav')]);
+    expect(f.whoosh).toEqual([join(d, 'whoosh_2.mp3')]);
   });
 });
