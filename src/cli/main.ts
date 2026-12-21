@@ -29,9 +29,10 @@ const ACCENT_NAMES: Record<string, string> = {
   yellow: '#FFD43B', white: '#FFFFFF', orange: '#FF9F1C', red: '#FF4D4D', pink: '#FF7AC6',
   green: '#4ADE80', blue: '#60A5FA', cyan: '#67E5FD', purple: '#B794F6',
 };
-function fxList(v: string): Array<'invert' | 'bar' | 'glitch'> {
+function fxList(v: string): Array<'invert' | 'bar' | 'glitch'> | 'auto' | 'none' {
   const all = ['invert', 'bar', 'glitch'] as const;
   const list = v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (list.length === 1 && (list[0] === 'auto' || list[0] === 'none')) return list[0];
   if (list.length === 1 && list[0] === 'all') return [...all];
   for (const x of list) {
     if (!(all as readonly string[]).includes(x)) throw new InvalidArgumentError(`unknown effect "${x}" (use ${all.join(', ')} or all)`);
@@ -124,7 +125,7 @@ program
   .option('--font2 <family>', 'font for key words')
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
-  .option('--fx <list>', 'key-word effects, comma list: invert (picture negative inside the letters), bar (a bar lands first), glitch (typeface flicker + slices)', fxList)
+  .option('--fx <list>', 'key-word effects. auto (default): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
   .option('--sfx [folder]', 'sound mix: open/close hooks, a hit/glitch/whoosh/pop on effect words (8 s apart), typing and ticks on highlights between them. The bundled CC0 set, or your folder of those files. Overlays get a separate .sound.wav')
   .option('--music <file>', 'music bed: looped under the whole clip, faded in and out, ducked under the voice (dips while someone talks, swells in the pauses)')
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
@@ -180,6 +181,7 @@ program
     if (o.accent === false) style.accentKeyWords = false;
     if (typeof o.accent === 'string') style.accentOverride = o.accent;
     if (Array.isArray(o.fx) && o.fx.length > 0) style.fx = o.fx;
+    else if (o.fx !== 'none') style.fxAuto = true;
     if (o.ghost) style.upcoming = 'ghost';
     if (o.align) style.lineAlign = o.align;
     if (o.uppercase) style.uppercase = true;

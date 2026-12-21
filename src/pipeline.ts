@@ -31,6 +31,7 @@ import {
 } from './speech/index.js';
 import { analyzeScene, AVOID_ALL, planCaptionPlacement, computeMattes, openMattes, type AvoidSet } from './vision/index.js';
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
+import { directEffects } from './render/fx-director.js';
 
 export interface LlmConfig {
   provider: 'openai' | 'anthropic';
@@ -300,6 +301,12 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     timeline.mattes = ref;
   }
 
+  // The effect director picks which key words get which effect, now that the layout is final.
+  if (timeline.style.fxAuto) {
+    directEffects(timeline);
+    const n = (fx: string) => timeline.groups.flatMap((g) => g.words).filter((w) => w.fx?.includes(fx as never)).length;
+    log('effects', `${n('invert')} invert, ${n('bar')} bar, ${n('glitch')} glitch (mixed by meaning)`);
+  }
   const bodyCount = timeline.groups.filter((g) => g.placement === 'body').length;
   if (bodyCount) log('placement', `${bodyCount} portrait slices use the lower chest band (18% bottom margin retained)`);
   const omitted = timeline.groups.filter((g) => !g.words.length).length;

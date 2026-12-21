@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### New
+- **An editor mixes the effects (`--fx auto`, the default).** One look per video; the accents
+  are chosen by what each caption is doing: a punchline inverts, a number gets a bar, a question
+  glitches, an ordinary sentence that lands hard may get a bar or a glitch, asides get nothing.
+  Each effect stays rare (at most twice in any 30 s, never twice in a row, accents 4 s apart), and
+  sounds follow the effects. The choices are written to the timeline JSON, where a person can
+  change them. `--fx none` turns effects off; a list puts those effects on every key word.
 - **`--fx`: key-word effects.** `invert` (the picture's negative inside the letters: dark over a
   bright wall, light over a dark shirt), `bar` (a bar lands where the word goes and wipes away to
   reveal it), `glitch` (typeface flicker and sliced shake as the word lands). `invert` works in

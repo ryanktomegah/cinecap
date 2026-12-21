@@ -289,6 +289,12 @@ export interface StyleOptions {
    *  description at the bottom and right of 9:16 video. Unset = the placement's own margins. */
   safeArea?: SafeArea;
   /** Key-word effects: 'invert', 'bar', 'glitch' (see render/fx.ts). [none] */
+  /**
+   * The effect director: mix invert, bar and glitch by what each caption is doing (punchline,
+   * number, question), each rare, written to the words' own fx. The CLI turns it on unless --fx
+   * names effects or says none.
+   */
+  fxAuto?: boolean;
   fx?: Array<'invert' | 'bar' | 'glitch'>;
   /**
    * Key-word sounds (see render/sfx.ts): true for the bundled CC0 set, or a folder holding
