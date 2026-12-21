@@ -85,6 +85,8 @@ const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300,
 const TEXT_GAP_MS = 600;
 /** A highlighted word this short ticks instead of being typed. */
 const TICK_MAX_LETTERS = 4;
+/** A typeline starts this long before its highlighted word lands. */
+const TYPELINE_LEAD_MS = 500;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -176,13 +178,13 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
     // lands (the folder's type, type.2… takes in turn). A caption with no highlight, or a folder
     // without keys, gets one click instead.
     const keys = kinds.has('type') ? g.words.filter((w) => w.tier === 'key' && !w.sound) : [];
-    // Every other typed caption, a folder's typeline (a natural-speed typing take) runs under the
-    // whole caption instead, from its first word to its last: the caption is typed as it is said.
-    const typed = keys.some((w) => w.text.replace(/[^\p{L}\p{N}]/gu, '').length > TICK_MAX_LETTERS);
+    // Every other typed caption, a folder's typeline (a typing take at its own speed) leads into
+    // the highlighted word instead: it starts TYPELINE_LEAD_MS before the word and ends with it.
+    const typed = keys.find((w) => w.text.replace(/[^\p{L}\p{N}]/gu, '').length > TICK_MAX_LETTERS);
     if (typed && kinds.has('typeline') && (line = !line)) {
-      const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
-      const last = g.words[g.words.length - 1]!;
-      if (clear(at)) push(at, 'typeline', Math.max(300, Math.round(Math.min(g.endMs, last.endMs)) - at));
+      const land = Math.round(wordAppearMs(typed, g));
+      const at = Math.max(0, land - TYPELINE_LEAD_MS);
+      if (clear(land)) push(at, 'typeline', Math.max(300, Math.round(typed.endMs) - at));
       continue;
     }
     if (keys.length) {
