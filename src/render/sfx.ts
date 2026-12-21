@@ -53,7 +53,7 @@ export const MIN_GAP_MS = 2500;
  * moment around it, as loud as the voice's own peaks: present, not tucked under.
  */
 export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6, typeline: 0.35,
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6, typeline: 0.35, shutter: 0.6,
   // The emotion vocabulary for directed mixes (word.sound): hooks at the voice's level, the
   // tension just under it, the release softer (hope, not a hit). Other names play at 1.
   intro: 1, tension: 1, release: 0.7, outro: 1,
@@ -89,6 +89,8 @@ const TICK_MAX_LETTERS = 4;
 const TYPELINE_LEAD_MS = 0;
 const TYPELINE_MAX = 3;
 const TYPELINE_GAP_MS = 7500;
+const SHUTTER_MAX = 3;
+const SHUTTER_GAP_MS = 6000;
 const EXT = ['.wav', '.ogg', '.mp3', '.m4a', '.flac'];
 
 /** How much a key word reads as a punchline: where it falls in the sentence, then its length. */
@@ -208,6 +210,25 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
     if (!kinds.has('text')) continue;
     const at = Math.max(0, Math.round(wordAppearMs(g.words[0]!, g)));
     if (clear(at)) push(at, kinds.has('type') && run.kind === 'text' && run.n >= 2 ? 'type' : 'text');
+  }
+  // The film shutter (a folder's shutter) punctuates the middle: it takes the place of one burst,
+  // one typewriter and one tick, each SHUTTER_GAP_MS apart, at most SHUTTER_MAX times.
+  if (kinds.has('shutter')) {
+    const taken = new Set<string>();
+    let last = -Infinity;
+    for (const c of [...out].sort((a, b) => a.atMs - b.atMs)) {
+      if (taken.size >= SHUTTER_MAX) break;
+      const from = c.kind === 'typeline' ? 'typeline' : c.kind;
+      if (!['type', 'typeline', 'text'].includes(from) || taken.has(from)) continue;
+      const at = c.kind === 'typeline' ? c.atMs + TYPELINE_LEAD_MS : c.atMs;
+      if (at - last < SHUTTER_GAP_MS || big.some((k) => Math.abs(k.atMs - at) < SHUTTER_GAP_MS / 2)) continue;
+      taken.add(from);
+      last = at;
+      c.kind = 'shutter';
+      c.atMs = at;
+      c.gain = GAIN.shutter ?? 1;
+      delete c.durMs;
+    }
   }
   return out;
 }

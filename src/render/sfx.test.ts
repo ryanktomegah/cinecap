@@ -240,4 +240,20 @@ describe('key-word sounds', () => {
     expect(lines).toHaveLength(3);
     lines.slice(1).forEach((l, i) => expect(l.atMs - lines[i]!.atMs).toBeGreaterThanOrEqual(7500));
   });
+
+  it('puts the film shutter in the middle in place of one burst, one typewriter and one tick, spread apart', () => {
+    const cap = (ms: number, text: string) => group(ms, [word(ms, { text, tier: 'key' })]);
+    const t = timeline([
+      group(0, [word(0, { text: 'GO', sound: 'intro' })]),
+      ...[[4, 'RESEARCHER'], [8, 'TOP'], [12, 'STUDENT'], [16, 'COUNTRY'], [20, 'HARD'], [24, 'INDUSTRY'], [28, 'JOIN']]
+        .map(([s, w]) => cap((s as number) * 1000, w as string)),
+      group(34000, [word(34000, { text: 'END', sound: 'outro' })]),
+    ], undefined);
+    const on = { ...t, style: { ...t.style, sfxText: true } } as Timeline;
+    const cues = sfxCues(on, new Set(['text', 'type', 'typeline', 'shutter', 'intro', 'outro']));
+    const shots = cues.filter((c) => c.kind === 'shutter');
+    expect(shots).toHaveLength(3);
+    shots.slice(1).forEach((s, i) => expect(s.atMs - shots[i]!.atMs).toBeGreaterThanOrEqual(6000));
+    expect(cues.filter((c) => c.kind === 'text').length).toBeGreaterThan(0); // the rest stays texture
+  });
 });
