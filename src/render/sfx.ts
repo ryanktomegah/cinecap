@@ -144,6 +144,9 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
       else if (hasFx(s, w, 'bar')) cue = { atMs: barTimes(w, g, s).leave, kind: 'whoosh', gain: GAIN.whoosh };
       else if (hasFx(s, w, 'invert')) cue = { atMs: appear, kind: 'hit', gain: GAIN.hit };
       else cue = { atMs: appear, kind: 'pop', gain: GAIN.pop };
+      // A kind the folder has no file for plays nothing, so it must not claim the moment either:
+      // the word's typing or tick takes it instead.
+      if (kinds && !kinds.has(cue.kind)) continue;
       all.push({ ...cue, rank: punch(w.text, i === lastKey) });
     }
   }

@@ -256,4 +256,11 @@ describe('key-word sounds', () => {
     shots.slice(1).forEach((s, i) => expect(s.atMs - shots[i]!.atMs).toBeGreaterThanOrEqual(6000));
     expect(cues.filter((c) => c.kind === 'text').length).toBeGreaterThan(0); // the rest stays texture
   });
+
+  it('a kind the folder lacks claims no moment: the texture gets the word instead', () => {
+    const t = timeline([group(1, [word(3000, { text: 'RESEARCHER', tier: 'key' })]), group(2, [word(9000, { text: 'END' })])], undefined);
+    const kinds = sfxCues(t, new Set(['type', 'text'])).map((c) => c.kind);
+    expect(kinds).not.toContain('pop');
+    expect(kinds).toContain('type');
+  });
 });
