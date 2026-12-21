@@ -7,6 +7,11 @@
   bright wall, light over a dark shirt), `bar` (a bar lands where the word goes and wipes away to
   reveal it), `glitch` (typeface flicker and sliced shake as the word lands). `invert` works in
   burned-in video only; overlays and the preview draw those words normally.
+- **`--sfx`: key-word sounds.** Each effect gets its sound, timed to the picture: a glitch stutter,
+  a whoosh as the bar wipes away, a low hit under an inverted word, a soft pop on other key words.
+  Sounds go only on punchlines (sentence ends first) and never two within 4 s, mixed under the
+  voice. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude); `--sfx <folder>` uses your
+  own `whoosh`/`glitch`/`hit`/`pop` files. Overlays write the sounds to `<output>.sfx.wav`.
 
 ## 0.2.0 (2026-12-20)
 

@@ -23,6 +23,7 @@ import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
 import { hasFx, barSpan, glitchFrame } from './fx.js';
+import { sfxCues, sfxFiles, sfxMix } from './sfx.js';
 import { groupStyle } from './animate.js';
 
 export interface EncodeOptions {
@@ -298,6 +299,15 @@ export function defaultFfmpeg(): string {
   return process.env.CINECAP_FFMPEG ?? process.env.FFMPEG_PATH ?? 'ffmpeg';
 }
 
+/** Run ffmpeg to completion; rejects with its stderr on failure. */
+function runFfmpeg(ffmpeg: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(ffmpeg, args, { maxBuffer: 1 << 22 }, (err, _out, stderr) =>
+      err ? reject(new Error(`ffmpeg failed: ${String(stderr).trim().split('\n').slice(-8).join('\n')}`)) : resolve(),
+    );
+  });
+}
+
 function probeJson(ffprobe: string, file: string): Promise<{ audio?: string; matrix?: string }> {
   return new Promise((resolve) => {
     execFile(
@@ -344,6 +354,8 @@ export function ffmpegArgs(
     proresHw?: boolean;
     /** Burn: frames carry an invert mask under the caption rectangle (double height). */
     invert?: boolean;
+    /** Burn: key-word sounds to mix under the voice (sfxMix, firstInput 2). */
+    sfx?: { inputs: string[]; graph: string };
   },
 ): string[] {
   const { width: W, height: H } = timeline.video;
@@ -404,15 +416,17 @@ export function ffmpegArgs(
     capIn +
     `[base][cap]overlay=0:0:format=gbrp:eof_action=pass:shortest=0,${toYuv}` +
     (full ? '[v]' : `[patch];[full][patch]overlay=${box.x}:${box.y}:format=yuv420:eof_action=pass[v]`);
-  const audio =
-    o.audio === 'none'
+  const audio = o.sfx
+    ? ['-map', '[aout]', '-c:a', 'aac', '-b:a', '192k']
+    : o.audio === 'none'
       ? ['-an']
       : ['-map', '0:a:0?', ...(o.audio === 'copy' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'])];
   return [
     ...args,
     ...seek, '-i', timeline.video.path,
     ...raw,
-    '-filter_complex', graph,
+    ...(o.sfx?.inputs ?? []),
+    '-filter_complex', o.sfx ? `${graph};${o.sfx.graph}` : graph,
     '-map', '[v]', ...audio, ...dur,
     // Phone footage can be variable-rate. Preserve the source filter timestamps instead of
     // inferring a constant output rate from its nominal frame rate and dropping source frames.
@@ -551,15 +565,25 @@ async function renderFrames(
   const box = captionBounds(timeline) ?? { x: 0, y: 0, w: 2, h: 2 };
   // The invert effect needs the video's own pixels: burn only.
   const invert = opts.mode === 'burn' && wantsInvert(timeline);
+  const durMs = frames * frameMs;
+  // Key-word sounds: mixed under the voice in burn (inputs 0 = video, 1 = frames, 2+ = sounds).
+  const sfxDir = timeline.style.sfx;
+  const cues = sfxDir ? sfxCues(timeline) : [];
+  const files = sfxDir ? sfxFiles(typeof sfxDir === 'string' ? sfxDir : undefined) : {};
+  const sfx =
+    opts.mode === 'burn' && cues.length > 0
+      ? sfxMix(cues, files, { fromMs, durMs, firstInput: 2, voice: audio === 'none' ? null : '0:a:0' })
+      : null;
   const args = ffmpegArgs(timeline, {
     box,
     invert,
+    ...(sfx ? { sfx } : {}),
     output: opts.output,
     mode: opts.mode,
     crf: opts.crf ?? DEFAULT_CRF,
     preset: opts.preset ?? DEFAULT_PRESET,
     fromMs,
-    durMs: frames * frameMs,
+    durMs,
     audio,
     matrix,
     inMatrix,
@@ -721,6 +745,15 @@ async function renderFrames(
   if (code !== 0) {
     const tail = stderrText.trim().split('\n').slice(-25).join('\n');
     throw new Error(`ffmpeg exited with code ${String(code)}\n${tail}\n(command: ${ffmpeg} ${args.join(' ')})`);
+  }
+  if (opts.mode === 'overlay' && cues.length > 0) {
+    // Overlays carry no audio: the sounds go to a stem beside the video, for the editor's timeline.
+    const stem = sfxMix(cues, files, { fromMs, durMs, firstInput: 0, voice: null });
+    if (stem) {
+      const out = opts.output.slice(0, opts.output.length - extname(opts.output).length) + '.sfx.wav';
+      await runFfmpeg(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...stem.inputs, '-filter_complex', stem.graph,
+        '-map', '[aout]', '-t', (durMs / 1000).toFixed(3), '-c:a', 'pcm_s16le', out]);
+    }
   }
   opts.onProgress?.(1);
   const wallMs = performance.now() - t0;

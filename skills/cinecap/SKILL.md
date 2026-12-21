@@ -169,6 +169,7 @@ readable, face-clear caption. Never approve a face collision to make text bigger
 | `--safe-area social`, `--safe-area none` | Enforce the strict social margins or disable reserved app UI bands; the portrait default can use the lower chest fallback |
 | `--avoid text,objects` | What captions keep clear of besides faces (always): text, objects, salient (default all), or `none` |
 | `--fx invert,bar,glitch` (or `all`) | Key-word effects: picture negative in the letters, a bar wipe, a glitch. Use one or two, not all: mixed together they look messy |
+| `--sfx [folder]` | Key-word sounds on punchlines (bundled CC0 set, or a folder of whoosh/glitch/hit/pop files); overlays write `<output>.sfx.wav` |
 | `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
 | `--accent yellow` (or a hex) | Key-word / karaoke highlight colour instead of the one picked from the footage |
 

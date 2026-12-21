@@ -290,6 +290,12 @@ export interface StyleOptions {
   safeArea?: SafeArea;
   /** Key-word effects: 'invert', 'bar', 'glitch' (see render/fx.ts). [none] */
   fx?: Array<'invert' | 'bar' | 'glitch'>;
+  /**
+   * Key-word sounds (see render/sfx.ts): true for the bundled CC0 set, or a folder holding
+   * whoosh, glitch, hit and pop sound files. Burn mixes them under the voice; overlays write a
+   * separate <output>.sfx.wav stem. [off]
+   */
+  sfx?: boolean | string;
 }
 
 export interface SafeArea {

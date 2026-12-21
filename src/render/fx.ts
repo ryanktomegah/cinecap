@@ -29,19 +29,19 @@ const BAR_GROW = 150;
 const BAR_LEAD = 30;
 const BAR_OUT = 160;
 
+/** When the bar starts growing, is full, and starts wiping away (ms). */
+export function barTimes(w: LaidOutWord, g: LaidOutGroup, style: StyleOptions): { start: number; growEnd: number; leave: number } {
+  const a = wordAppearMs(w, g);
+  const start = Math.max(groupVisibleFrom(g, style), a - BAR_LEAD - BAR_GROW);
+  // No room before the word (it opens its caption): the bar grows fast over the arriving word,
+  // which it covers, then wipes away to reveal it.
+  if (a - BAR_LEAD - start < 90) return { start: a, growEnd: a + 90, leave: a + 110 };
+  return { start, growEnd: a - BAR_LEAD, leave: a };
+}
+
 /** The bar's horizontal extent as fractions of the word box [from, to], or null when not shown. */
 export function barSpan(w: LaidOutWord, g: LaidOutGroup, tMs: number, style: StyleOptions): [number, number] | null {
-  const a = wordAppearMs(w, g);
-  let start = Math.max(groupVisibleFrom(g, style), a - BAR_LEAD - BAR_GROW);
-  let growEnd = a - BAR_LEAD;
-  let leave = a;
-  if (growEnd - start < 90) {
-    // No room before the word (it opens its caption): the bar grows fast over the arriving word,
-    // which it covers, then wipes away to reveal it.
-    start = a;
-    growEnd = a + 90;
-    leave = a + 110;
-  }
+  const { start, growEnd, leave } = barTimes(w, g, style);
   if (tMs < start || tMs >= leave + BAR_OUT) return null;
   if (tMs < growEnd) return [0, easeOut((tMs - start) / Math.max(1, growEnd - start))];
   if (tMs < leave) return [0, 1];
