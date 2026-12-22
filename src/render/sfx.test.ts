@@ -1,3 +1,4 @@
+import { arrangeSound } from './sound-director.js';
 import { wordAppearMs } from './animate.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
@@ -39,7 +40,8 @@ describe('key-word sounds', () => {
 
   it('mixes the voice and delayed sounds without normalising the voice down', () => {
     const files = sfxFiles(bundledSfxDir());
-    expect(Object.keys(files).sort()).toEqual(['glitch', 'hit', 'pop', 'whoosh']);
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(['glitch', 'hit', 'pop', 'whoosh', 'open', 'close', 'text', 'type']));
+    expect(Object.keys(sfxFiles(join(bundledSfxDir(), 'classic'))).sort()).toEqual(['glitch', 'hit', 'pop', 'whoosh']);
     const m = sfxMix(
       [{ atMs: 500, kind: 'hit', gain: 1 }, { atMs: 2500, kind: 'hit', gain: 1 }, { atMs: 9000, kind: 'pop', gain: 1 }],
       files,
@@ -51,7 +53,8 @@ describe('key-word sounds', () => {
     expect(m.graph).toContain('adelay=100:all=1');
     expect(m.graph).toContain('adelay=2100:all=1');
     expect(m.graph).toContain('[0:a:0]');
-    expect(m.graph).toContain('amix=inputs=3:normalize=0');
+    expect(m.graph).toContain('[s0_0d][s0_1d]amix=inputs=2:normalize=0');
+    expect(m.graph).toContain('[voice][effects]amix=inputs=2:normalize=0');
     expect(sfxMix([], files, { fromMs: 0, durMs: 1000, firstInput: 2, voice: null })).toBeNull();
   });
 
@@ -61,7 +64,7 @@ describe('key-word sounds', () => {
     expect(m.graph).toContain('[2:a]');
     expect(m.graph).toContain('highpass=f=120');
     expect(m.graph).toContain('loudnorm=I=');
-    expect(m.graph).toContain('afade=t=out:st=18.500');
+    expect(m.graph).toContain('afade=t=out:st=19.880');
     expect(m.graph).toContain('asplit=2[voice][vkey]');
     expect(m.graph).toContain('[bed0][vkey]sidechaincompress');
     expect(m.graph).toContain('[voice][bed]amix=inputs=2');
@@ -279,5 +282,78 @@ describe('key-word sounds', () => {
     expect(m.graph).not.toContain('atrim=start'); // nothing cut off the riser
     expect(m.graph).toContain('adelay=0:all=1'); // the riser starts with the video
     expect(m.graph).toContain('adelay=2800:all=1'); // the hit lands on its peak
+  });
+});
+
+describe('sound direction', () => {
+  const levels = { voiceDb: 0, momentary: [] };
+  const kit = new Set(Object.keys(sfxFiles(bundledSfxDir())));
+  const plan = (t: Timeline) => arrangeSound(t, sfxCues(t, kit), kit, levels);
+  const clip = (text: string) => {
+    const t = timeline([
+      group(0, [word(500, { text })]),
+      group(1, [word(5700, { text: 'another' })]),
+      group(2, [word(9450, { text: 'word.' })]),
+    ], undefined);
+    t.video.durationMs = 10000;
+    return t;
+  };
+
+  it('uses the opening meaning, alternates takes and leaves picture timing alone', () => {
+    const q = clip('Why?');
+    const original = structuredClone(q);
+    const first = plan(q);
+    expect(first[0]!.kind).toMatch(/^open\.(air|hush|pulse)$/);
+    expect(plan(clip('50%'))[0]!.kind).toMatch(/^open\.(ratchet|machine|twice)$/);
+    expect(plan(q)).toEqual(first);
+    expect(q).toEqual(original);
+    q.style.soundTake = 1;
+    expect(plan(q)[0]!.kind).not.toBe(first[0]!.kind);
+    expect(q.groups).toEqual(original.groups);
+  });
+
+  it('reads named variants as distinct recipes, including separate layers and numbered takes', () => {
+    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    for (const n of ['open.pulse.wav', 'open.pulse-low.wav', 'open.pulse.2.wav', 'open.hush.wav']) writeFileSync(join(d, n), '');
+    const files = sfxFiles(d);
+    expect(files['open.pulse']).toEqual([[join(d, 'open.pulse.wav'), join(d, 'open.pulse-low.wav')], [join(d, 'open.pulse.2.wav')]]);
+    expect(files['open.hush']).toEqual([[join(d, 'open.hush.wav')]]);
+  });
+
+  it('does not replay an explicit sound or typing across two placements of one caption', () => {
+    const t = clip('Why?');
+    const g = t.groups[0]!;
+    g.animationStartMs = g.startMs;
+    g.animationEndMs = g.endMs;
+    t.groups.splice(1, 0, { ...g, startMs: 650, id: 10 });
+    expect(sfxCues(t, new Set(['type'])).filter((c) => c.atMs < 1000)).toHaveLength(1);
+    g.words[0]!.sound = 'open.hush';
+    t.style.sfxText = false;
+    expect(plan(t).map((c) => c.kind)).toEqual(['open.hush']);
+  });
+
+  it('leaves a quiet phrase unscored and omits the closing hit on an unfinished thought', () => {
+    const t = clip('Why?');
+    const ticks = [{ atMs: 5660, kind: 'text', gain: 0.3 }];
+    const names = new Set(['text']);
+    expect(arrangeSound(t, ticks, names, levels)).toHaveLength(1);
+    expect(arrangeSound(t, ticks, names, { voiceDb: 0, momentary: Array(100).fill(-36) })).toHaveLength(0);
+    t.groups[2]!.words[0]!.text = 'and';
+    expect(plan(t).some((c) => c.kind.startsWith('close'))).toBe(false);
+  });
+
+  it('keeps the opening on the absolute clock when rendering a range', () => {
+    const m = sfxMix([{ atMs: 100, kind: 'open.air', gain: 1 }], { 'open.air': [['air.wav']] },
+      { fromMs: 2200, durMs: 1000, firstInput: 1, voice: null, info: { 'air.wav': { peakMs: 600, durationMs: 2000, gain: 1 } } });
+    expect(m).toBeNull();
+  });
+
+  it('meters stereo power without cancellation and bounds impulse gain', () => {
+    const x = new Float32Array(9600);
+    x[4800] = 1;
+    x[4801] = -1;
+    const { gain } = soundInfo(x, 48000, 2);
+    expect(gain).toBeGreaterThan(0);
+    expect(gain).toBeLessThanOrEqual(0.55);
   });
 });

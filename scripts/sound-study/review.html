@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cinecap · Blind listening room</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101212;color:#ecede8;font:16px system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:30px 22px}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{padding-bottom:22px;border-bottom:1px solid #363938}b{font-size:21px;letter-spacing:-1px}
+small{color:#b5c0ba;font:12px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase}
+nav{justify-content:flex-start;margin:22px 0}
+button{cursor:pointer;font:inherit;font-size:14px;color:inherit;border-radius:8px;background:#242827;padding:12px 15px;border:1px solid #3c4241;transition:background .15s}
+button:hover{background:#373f3c}button:disabled{opacity:.5;cursor:default}button[aria-pressed=true],#save{background:#ccfa91;color:#122710;border-color:#ccfa91}
+section{display:grid;grid-template-columns:1.8fr 1fr;gap:30px;align-items:center}
+video{width:100%;height:min(58vh,480px);display:block;background:#050606;border-radius:14px;object-fit:contain}
+h1{font-size:30px;letter-spacing:-1px;margin:.3em 0}p{color:#b7bfbb;line-height:1.5;font-size:15px}
+#mixes button,#vote button{flex:1}#mixes button{font-size:21px;font-weight:600}
+#vote{margin:12px 0 24px}#vote button{min-width:60px}#vote button:last-child{min-width:106px}
+input{flex:1;min-width:60px;accent-color:#ccfa91}#clock{font-variant-numeric:tabular-nums;font-size:13px}
+hr{margin:25px 0;border:0;border-top:1px solid #343738}#status{font-size:14px;color:#c8d1cb}
+@media(max-width:760px){section{grid-template-columns:1fr;gap:16px}video{height:36vh}button{padding:10px}main{padding:16px}}
+</style>
+<main><header><b>cinecap <small> / Listening room</small></b><div class="row"><span id="status" aria-live="polite"></span><button id="save" disabled>Save choices ↓</button></div></header>
+<nav></nav><section><div><video muted playsinline></video><div class="row" style="margin-top:12px"><button id="play" disabled>Loading</button><input id="seek" type="range" min="0" step=".01" value="0" aria-label="Seek"><span id="clock">0:00</span></div></div>
+<aside><small id="counter"></small><h1></h1><p>Switch while the video plays. One version leaves the original soundtrack alone.</p>
+<div class="row" id="mixes"></div><p>Use the number keys to switch and space to pause.</p>
+<hr><small>Which serves the scene best?</small>
+<div class="row" id="vote"></div>
+<p>Save your choices for local training. Ties and rejections stay out of the ranking.</p></aside></section></main>
+<script>
+const cards=/*DATA*/;
+const $=s=>document.querySelector(s),v=$('video'),play=$('#play'),seek=$('#seek'),ctx=new AudioContext();
+const votes=new Map(), letters='ABCD';let active=0,selected=0,nodes=[],buffers=[],generation=0;
+for(const c of cards){c.order=c.tracks.map((_,i)=>i);for(let i=c.order.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[c.order[i],c.order[j]]=[c.order[j],c.order[i]]}}
+function stop(){for(const n of nodes){n.src.stop();n.gain.disconnect()}nodes=[]}
+function start(){
+ stop();if(v.paused||!buffers.length||v.seeking)return;
+ nodes=buffers.map((b,i)=>{const src=ctx.createBufferSource(),gain=ctx.createGain();src.buffer=b;src.connect(gain).connect(ctx.destination);gain.gain.value=+(i===selected);src.start(0,v.currentTime);return{src,gain}})
+}
+function buttons(id,labels,fn,which){const parent=$(id);parent.replaceChildren();labels.forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>fn(i);b.setAttribute('aria-pressed',i===which);parent.append(b)})}
+function pick(i){if(i>=cards[active].order.length)return;selected=i;nodes.forEach((n,j)=>n.gain.gain.setTargetAtTime(+(i===j),ctx.currentTime,.008));Array.from($('#mixes').children).forEach((b,j)=>b.setAttribute('aria-pressed',i===j))}
+function options(){
+ const c=cards[active],choices=[...c.order,'tie','reject'];
+ buttons('nav',cards.map((a,i)=>(votes.has(i)?'✓ ':'')+a.title),load,active);
+ buttons('#mixes',c.order.map((_,i)=>letters[i]),pick,selected);
+ buttons('#vote',[...c.order.map((_,i)=>letters[i]),'Tie','Reject all'],i=>{votes.set(active,choices[i]);options()},choices.indexOf(votes.get(active)));
+ $('#status').textContent=votes.size+' / '+cards.length+' rated';$('#save').disabled=!votes.size
+}
+async function load(i){
+ const ticket=++generation;v.pause();stop();active=i;selected=0;buffers=[];const c=cards[i];
+ play.disabled=true;play.textContent='Loading';$('h1').textContent=c.title;$('#counter').textContent='Scene '+(i+1)+' / '+cards.length;
+ v.src='data:video/mp4;base64,'+c.video;options();
+ try{const audio=await Promise.all(c.order.map(k=>ctx.decodeAudioData(Uint8Array.from(atob(c.tracks[k]),x=>x.charCodeAt(0)).buffer)));
+ if(ticket!==generation)return;buffers=audio;play.disabled=false;play.textContent='Play'}catch(e){$('#status').textContent=e.message}
+}
+async function toggle(){if(play.disabled)return;await ctx.resume();if(v.paused){try{await v.play()}catch(e){$('#status').textContent=e.message}}else v.pause()}
+v.onplaying=()=>{start();play.textContent='Pause'};v.onpause=()=>{stop();play.textContent='Play'};v.onseeking=stop;v.onwaiting=stop;v.onseeked=start;
+v.ontimeupdate=()=>{seek.value=v.currentTime;$('#clock').textContent=Math.floor(v.currentTime/60)+':'+String(Math.floor(v.currentTime%60)).padStart(2,'0')};
+v.onloadedmetadata=()=>seek.max=v.duration;seek.oninput=()=>v.currentTime=+seek.value;play.onclick=v.onclick=toggle;
+document.onkeydown=e=>{if(e.code==='Space'){e.preventDefault();toggle()}if(/^[1-4]$/.test(e.key))pick(+e.key-1)};
+$('#save').onclick=()=>{const data={version:1,votes:Array.from(votes,([i,choice])=>({audition:cards[i].key,choice}))};
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download='cinecap-choices.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+load(0)
+</script></html>

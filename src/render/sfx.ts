@@ -1,31 +1,12 @@
-// Sound design for key words (`style.sfx`). Each key word that gets an effect gets the matching
-// sound, timed to the picture:
-//
-//   glitch → a short digital stutter as the word lands
-//   bar    → a whoosh as the bar wipes away
-//   invert → a low hit as the word lands
-//   (a key word with no effect) → a soft pop as it lands
-//
-// Taste rules: in the reference edits a sound marks a moment (a punchline), it never chatters on
-// every key word. So key words are ranked (sentence end > clause end > caption end > long word)
-// and picked best-first, none within MIN_GAP_MS of one already picked. Sounds are mixed as loud as
-// the voice's peaks (SFX_LEVEL) and an optional music bed fills the pauses (BED_LUFS, ducked).
-//
-// The sounds come from a folder holding whoosh, glitch, hit and pop (.wav/.mp3/.ogg/.m4a/.flac):
-// the bundled assets/sfx (CC0, see its CREDITS.md) or the user's own. A kind with no file is
-// skipped. Like an editor's timeline, a kind can be layered: `hit.wav` plus `hit-snap.wav`,
-// `hit-2.wav`... all play together (extra layers a little lower).
-//
-// Each file is measured once (analyzeSounds): its loudest 50 ms sets its gain, so any folder mixes
-// at the same level, and the moment of that peak is lined up with the picture's event (a whoosh
-// that peaks 0.5 s in starts 0.5 s before the bar moves), as editors align sounds.
-
+// Cue on the same clock as the caption animation. Use one gain for the whole source,
+// then balance each transient and its layers against that reference.
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
+import { arrangeSound, soundGroups, type SourceLevels } from './sound-director.js';
 import { barTimes, hasFx } from './fx.js';
 
 export type SfxKind = 'whoosh' | 'glitch' | 'hit' | 'pop' | 'open' | 'close' | 'text' | 'type';
@@ -42,28 +23,20 @@ export interface SfxCue {
   gain: number;
 }
 
-/**
- * Two sounds never start closer than this. The reference podcast edit: ~8 marked moments in its
- * first 25 s, then one every 5-10 s, over a constant music bed.
- */
+/** Minimum spacing between automatic accents, excluding opening and closing hooks. */
 export const MIN_GAP_MS = 8000;
-/**
- * Level of the sounds. Files are levelled by their loudest 50 ms (about -12 dBFS, high-passed: a
- * phone speaker plays nothing under ~200 Hz). In the reference, a sound peaks 8-12 dB over the
- * moment around it, as loud as the voice's own peaks: present, not tucked under.
- */
-export const SFX_LEVEL = 1.2;
-const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = { whoosh: 1.3, glitch: 0.45, hit: 1, pop: 0.8, open: 1.1, close: 1.1, text: 0.3, type: 0.6, typeline: 0.35, shutter: 0.6,
-  // The emotion vocabulary for directed mixes (word.sound): hooks at the voice's level, the
-  // tension just under it, the release softer (hope, not a hit). Other names play at 1.
-  intro: 1, tension: 1, release: 0.7, outro: 1,
+export const SFX_LEVEL = 1;
+const GAIN: Record<SfxKind, number> & Record<string, number | undefined> = {
+  whoosh: 0.75, glitch: 0.68, hit: 1, pop: 0.56, open: 1, close: 0.85,
+  text: 0.28, type: 0.38, typeline: 0.29, shutter: 0.35,
+  intro: 1, tension: 0.8, release: 0.65, outro: 0.85,
 };
 /** A word's sound keeps this far from the opening and closing transitions. */
 const TRANSITION_GAP_MS = 1000;
 /** Extra layers of a kind (hit-snap.wav…) sit under the main file. */
 const LAYER_GAIN = 0.6;
 /** Level every file's loudest 50 ms to this before SFX_LEVEL. */
-const NORM_DBFS = -12;
+const NORM_DBFS = -19;
 /** Sounds are cut after this long (a ringing tail would sit under the next line). */
 const MAX_SOUND_S = 8;
 /**
@@ -81,12 +54,12 @@ const TAIL_FADE_S = 1.2;
  * Every reuse of a sound is pitch-shifted (semitones, in turn per kind), as an editor does with a
  * pitch shifter so one whoosh never sounds repeated. Lower also means slower and longer.
  */
-const PITCH_STEPS = [0, -2, 3, -4, 2, 5, -1, 4];
+const PITCH_STEPS = [0, -2, 1, -1, 2];
 const TEXT_PITCH_STEPS = [0, 1, -1, 0, 1, 0, -1];
 /** High-pass per kind (Hz): whooshes and text sounds read lighter without their low end. */
 const HIGH_PASS: Record<string, number> = { whoosh: 100, glitch: 200, text: 300, type: 300, typeline: 300, pop: 200 };
 /** A caption's text sound keeps this far from any other sound. */
-const TEXT_GAP_MS = 600;
+const TEXT_GAP_MS = 900;
 /** A highlighted word this short ticks instead of being typed. */
 const TICK_MAX_LETTERS = 4;
 /** A typeline starts this long before its highlighted word lands (0: on the word only). */
@@ -115,6 +88,7 @@ function punch(text: string, lastInCaption: boolean): number {
  * next scene". Those always play; word sounds keep TRANSITION_GAP_MS away from them.
  */
 export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue[] {
+  timeline = { ...timeline, groups: soundGroups(timeline) };
   // Directed by emotion: words that name their own sound, and only those, play.
   const directed: SfxCue[] = [];
   for (const g of timeline.groups) {
@@ -134,7 +108,7 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
   if (kinds?.has('close') && shown.length) {
     const g = shown[shown.length - 1]!;
     const w = g.words[g.words.length - 1]!;
-    fixed.push({ atMs: Math.round(Math.min(g.endMs, w.endMs)), kind: 'close', gain: GAIN.close });
+    fixed.push({ atMs: Math.round(Math.min(g.animationEndMs ?? g.endMs, w.endMs)), kind: 'close', gain: GAIN.close });
   }
   for (const g of timeline.groups) {
     const s = groupStyle(timeline.style, g);
@@ -173,10 +147,12 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
 function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, kept: SfxCue[]): SfxCue[] {
   if (timeline.style.sfxText === false || !(kinds?.has('text') || kinds?.has('type'))) return kept;
   const big = [...kept];
-  const clear = (at: number) => big.every((k) => Math.abs(k.atMs - at) >= TEXT_GAP_MS);
+  let nextTexture = -Infinity;
+  const clear = (at: number) => at >= nextTexture && big.every((k) => Math.abs(k.atMs - at) >= TEXT_GAP_MS);
   const out = [...kept];
   const run = { kind: '', n: 0 };
   const push = (atMs: number, kind: string, durMs?: number) => {
+    nextTexture = atMs + Math.max(TEXT_GAP_MS, durMs ?? 0);
     const family = kind === 'typeline' ? 'type' : kind;
     run.n = run.kind === family ? run.n + 1 : 1;
     run.kind = family;
@@ -225,7 +201,7 @@ function withText(timeline: Timeline, kinds: ReadonlySet<string> | undefined, ke
     let last = -Infinity;
     for (const c of [...out].sort((a, b) => a.atMs - b.atMs)) {
       if (taken.size >= SHUTTER_MAX) break;
-      const from = c.kind === 'typeline' ? 'typeline' : c.kind;
+      const from = c.kind;
       if (!['type', 'typeline', 'text'].includes(from) || taken.has(from)) continue;
       const at = c.kind === 'typeline' ? c.atMs + TYPELINE_LEAD_MS : c.atMs;
       if (at - last < SHUTTER_GAP_MS || big.some((k) => Math.abs(k.atMs - at) < SHUTTER_GAP_MS / 2)) continue;
@@ -245,7 +221,7 @@ export function bundledSfxDir(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i++) {
     const candidate = join(dir, 'assets', 'sfx');
-    if (existsSync(join(candidate, 'pop.ogg'))) return candidate;
+    if (existsSync(join(candidate, 'pop.flac'))) return candidate;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -264,11 +240,13 @@ export function sfxFiles(dir?: string): Record<string, string[][]> {
   if (!existsSync(root)) throw new Error(`Sound folder not found: ${root}`);
   const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e))).sort();
   const out: Record<string, string[][]> = {};
-  const stems = names.map((n) => /^([a-z]+)/.exec(n.toLowerCase())?.[1]).filter((k): k is string => !!k);
+  const recipe = /^([a-z]+(?:\.[a-z]+)?)(?:\.(\d+))?([-_ ].*)?$/;
+  const stem = (n: string) => recipe.exec(n.slice(0, n.lastIndexOf('.')).toLowerCase());
+  const stems = names.map((n) => stem(n)?.[1]).filter((k): k is string => !!k);
   for (const k of new Set([...SFX_KINDS, ...stems])) {
     const recipes = new Map<number, { main?: string; layers: string[] }>();
     for (const n of names) {
-      const m = /^([a-z]+)(?:\.(\d+))?([-_ ].*)?$/.exec(n.slice(0, n.lastIndexOf('.')).toLowerCase());
+      const m = stem(n);
       if (!m || m[1] !== k) continue;
       const v = Number(m[2] ?? 1);
       const r = recipes.get(v) ?? { layers: [] };
@@ -289,43 +267,130 @@ export function sfxFiles(dir?: string): Record<string, string[][]> {
 export interface SoundInfo {
   /** When the file is loudest (50 ms window), ms from its start. */
   peakMs: number;
+  durationMs?: number;
   /** Linear gain that brings that loudest 50 ms to NORM_DBFS. */
   gain: number;
 }
 
-/** Measure each sound file once: where it peaks and how loud it is. */
+const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
+const TARGET_LUFS = -16;
+
+/** One static adjustment preserves phrasing. Meter the same stereo downmix as the encoder.
+ * This is the full source track, including any music already in it. */
+export async function measureSource(ffmpeg: string, path: string): Promise<SourceLevels> {
+  // Analyze the whole track so a --from preview makes the same choices as a full render.
+  const args = ['-hide_banner', '-nostats', '-i', path, '-map', '0:a:0', '-af',
+    STEREO + ',ebur128=metadata=1:framelog=verbose,ametadata=mode=print:key=lavfi.r128.M:file=-', '-f', 'null', '-'];
+  const { log, frames } = await new Promise<{ log: string; frames: string }>((resolve, reject) =>
+    execFile(ffmpeg, args, { maxBuffer: 64 << 20 }, (err, frames, log) => err ? reject(err) : resolve({ log, frames })));
+  const level = Number(/Integrated loudness:\s*I:\s*([-\d.]+) LUFS/.exec(log)?.[1]);
+  const momentary = Array.from(frames.matchAll(/lavfi.r128.M=([-\d.]+)/g), (m) => Number(m[1]));
+  // Silence, sub-400 ms clips and very low room tone are not useful references.
+  const voiceDb = Number.isFinite(level) && level > -50 ? Math.max(-12, Math.min(24, TARGET_LUFS - level)) : 0;
+  return { voiceDb, momentary };
+}
+
+/** Shared by burn, overlay and audio auditions. Only decode the recipes selected for this edit. */
+export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource: boolean) {
+  const { sfx, music, sfxDb } = timeline.style;
+  const files = sfx ? sfxFiles(typeof sfx === 'string' ? sfx : undefined) : {};
+  const names = new Set(Object.keys(files));
+  const families = new Set([...names].map((n) => n.split('.')[0]!));
+  const levels = hasSource && (sfx || music) ? await measureSource(ffmpeg, timeline.video.path) : { voiceDb: 0, momentary: [] };
+  const cues = sfx ? arrangeSound(timeline, sfxCues(timeline, families), names, levels) : [];
+  if (sfxDb != null && (!Number.isFinite(sfxDb) || sfxDb < -24 || sfxDb > 6)) throw new Error('sfxDb must be between -24 and 6');
+  const info = await analyzeSounds(ffmpeg, cues.flatMap((cue) => files[cue.kind]?.flat() ?? []));
+  // A long custom rise may move the actual impact past the word. Protect that
+  // moment from automatic ticks too. Explicitly placed words always win.
+  const directed = timeline.groups.some((g) => g.words.some((w) => w.sound));
+  const open = cues.find((c) => c.kind.split('.')[0] === 'open');
+  if (open && !directed) {
+    const peaks = files[open.kind]?.[0]?.map((f) => info[f]!.peakMs) ?? [];
+    open.atMs = Math.max(open.atMs, ...peaks);
+  }
+  const kept = open && !directed ? cues.filter((c) => c === open || c.atMs >= open.atMs + TEXT_GAP_MS) : cues;
+  return { files, cues: kept.sort((a, b) => a.atMs - b.atMs), info, voiceDb: levels.voiceDb, music, sfxDb };
+}
+
+/** Measure the same bandwidth and both channels that listeners hear. Mono summing
+ * would hide out-of-phase sounds, and a low sample rate misses bright transients. */
 export async function analyzeSounds(ffmpeg: string, files: string[]): Promise<Record<string, SoundInfo>> {
   const out: Record<string, SoundInfo> = {};
-  for (const f of [...new Set(files)]) {
+  for (const f of new Set(files)) {
+    const kind = /^([a-z]+)/i.exec(basename(f))?.[1]?.toLowerCase();
+    const hp = kind && HIGH_PASS[kind];
     const pcm = await new Promise<Buffer>((resolve, reject) =>
-      execFile(ffmpeg, ['-v', 'error', '-i', f, '-t', String(MAX_SOUND_S), '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'],
+      execFile(ffmpeg, ['-v', 'error', '-i', f, '-t', String(MAX_SOUND_S), '-af',
+        STEREO + (hp ? ',highpass=f=' + hp : ''), '-f', 'f32le', '-'],
         { encoding: 'buffer', maxBuffer: 1 << 24 }, (err, stdout) => (err ? reject(new Error(`Cannot read sound ${f}: ${err.message}`)) : resolve(stdout))),
     );
-    out[f] = soundInfo(new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4)), 8000);
+    const samples = new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
+    out[f] = { ...soundInfo(samples, 48000, 2), durationMs: samples.length / 96 };
   }
   return out;
 }
 
-/** Loudest 50 ms of mono PCM: its time and the gain to bring it to NORM_DBFS. */
-export function soundInfo(x: Float32Array, sr: number): SoundInfo {
-  const win = Math.round(sr * 0.05);
-  const hop = Math.round(sr * 0.005);
-  let best = 0;
-  let at = 0;
-  for (let i = 0; i + win <= Math.max(win, x.length); i += hop) {
-    let e = 0;
-    for (let j = i; j < Math.min(x.length, i + win); j++) e += x[j]! * x[j]!;
-    const r = Math.sqrt(e / win);
-    if (r > best) [best, at] = [r, i + win / 2];
+/** Sliding 50 ms RMS with a separate ceiling for sharp clicks. */
+export function soundInfo(x: Float32Array, sr: number, channels = 1): SoundInfo {
+  const win = Math.max(1, Math.round(sr * 0.05)) * channels;
+  const size = Math.min(win, x.length);
+  let energy = 0, best = 0, peak = 0, at = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = x[i]!;
+    peak = Math.max(peak, Math.abs(v));
+    energy += v * v;
+    if (i >= size) energy -= x[i - size]! ** 2;
+    if (i + 1 >= size && (i + 1) % channels === 0 && energy > best) {
+      best = energy;
+      at = i + 1 - size / 2;
+    }
   }
-  if (best <= 1e-6) return { peakMs: 0, gain: 0 };
-  return { peakMs: Math.round((at / sr) * 1000), gain: Math.min(16, 10 ** (NORM_DBFS / 20) / best) };
+  if (!size || peak <= 1e-6) return { peakMs: 0, gain: 0 };
+  const gain = Math.min(16, 0.55 / peak, 10 ** (NORM_DBFS / 20) / Math.sqrt(best / size));
+  return { peakMs: Math.round(at * 1000 / (sr * channels)), gain };
 }
 
-/** Music bed loudness before ducking (the voice of a typical clip sits near -16 LUFS). */
-// Measured on the reference edit: the bed sits ~7.4 dB under the voice. The mix is limited at 4x
-// oversampling, since AAC encoding otherwise lifts inter-sample peaks over 0 dBFS.
-export const BED_LUFS = -20.5;
+export const BED_LUFS = -24;
+
+// Both the FFmpeg renderer and the local scorer use these exact take, pitch and sync decisions.
+export function soundPlays(
+  cues: SfxCue[],
+  files: Record<string, string[][]>,
+  o: { fromMs: number; durMs: number; info?: Record<string, SoundInfo>; sfxDb?: number },
+) {
+  const trim = 10 ** ((o.sfxDb ?? 0) / 20);
+  // One play per cue and layer: when it starts (its peak on the event) and how loud.
+  const plays: Array<{ file: string; atMs: number; startMs: number; gain: number; rate: number; tail: number; hp?: number }> = [];
+  const order = [...cues].sort((a, b) => a.atMs - b.atMs);
+  const turn: Record<string, number> = {};
+  for (const [ci, c] of order.entries()) {
+    // A boom rings until the next big moment: the quiet texture plays over it, never cuts it.
+    const family = c.kind.split('.')[0]!;
+    const next = order.slice(ci + 1).find((n) => !TEXTURE.has(n.kind.split('.')[0]!));
+    const ring = next ? Math.max(MID_TAIL_S, (next.atMs - c.atMs) / 1000) : MAX_SOUND_S;
+    const recipes = Object.hasOwn(files, c.kind) ? files[c.kind]! : [];
+    const n = turn[c.kind] ?? 0;
+    turn[c.kind] = n + 1;
+    // Texture stays consistent: only a semitone of movement, so it reads as one sound.
+    const steps = TEXTURE.has(family) ? TEXT_PITCH_STEPS : PITCH_STEPS;
+    const rate = 2 ** (steps[n % steps.length]! / 12);
+    const stack = recipes.length ? recipes[n % recipes.length]! : [];
+    // Keep the opening rise on the absolute timeline even in a trimmed preview.
+    const firstPeak = Math.max(0, ...stack.map((f) => (o.info?.[f]?.peakMs ?? 0) / rate));
+    const at = OPENING.has(family) ? Math.max(firstPeak, c.atMs) : c.atMs;
+    // Share one energy budget among the layers of a single impact.
+    const stackGain = trim / Math.sqrt(1 + Math.max(0, stack.length - 1) * LAYER_GAIN ** 2);
+    stack.forEach((file, layer) => {
+      const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
+      const peak = c.durMs ? 0 : info.peakMs / rate;
+      const startMs = at - o.fromMs - peak;
+      if (startMs + (info.durationMs ?? MAX_SOUND_S * 1000) / rate <= 0 || startMs >= o.durMs || info.gain === 0) return;
+      const hp = HIGH_PASS[family];
+      plays.push({ file, atMs: at, startMs, rate, tail: c.durMs ? c.durMs / 1000 : Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * stackGain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
+    });
+  }
+  return plays;
+}
 
 /**
  * ffmpeg pieces that mix the cues, the music bed and the voice (when `voice` names its input
@@ -342,38 +407,15 @@ export function sfxMix(
     fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean;
     /** From analyzeSounds; a file without one plays from its start at unit gain. */
     info?: Record<string, SoundInfo>;
+    voiceDb?: number;
+    sfxDb?: number;
   },
 ): { inputs: string[]; graph: string } | null {
-  const fmt = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
-  // One play per cue and layer: when it starts (its peak on the event) and how loud.
-  const plays: Array<{ file: string; startMs: number; gain: number; rate: number; tail: number; hp?: number }> = [];
-  const order = [...cues].sort((a, b) => a.atMs - b.atMs);
-  const turn: Record<string, number> = {};
-  for (const [ci, c] of order.entries()) {
-    // A boom rings until the next big moment: the quiet texture plays over it, never cuts it.
-    const next = order.slice(ci + 1).find((n) => !TEXTURE.has(n.kind));
-    const ring = next ? Math.max(MID_TAIL_S, (next.atMs - c.atMs) / 1000) : MAX_SOUND_S;
-    const recipes = files[c.kind] ?? [];
-    const n = turn[c.kind] ?? 0;
-    turn[c.kind] = n + 1;
-    // Texture stays consistent: only a semitone of movement, so it reads as one sound.
-    const steps = c.kind === 'text' || c.kind === 'type' || c.kind === 'typeline' ? TEXT_PITCH_STEPS : PITCH_STEPS;
-    const rate = 2 ** (steps[n % steps.length]! / 12);
-    const stack = recipes.length ? recipes[n % recipes.length]! : [];
-    // An opening hook is never cut: when its riser has no room before the first word, the whole
-    // hook starts with the video and its hit lands where the riser peaks.
-    const late = OPENING.has(c.kind)
-      ? Math.max(0, ...stack.map((f) => (o.info?.[f]?.peakMs ?? 0) / rate - (c.atMs - o.fromMs)))
-      : 0;
-    stack.forEach((file, layer) => {
-      const info = o.info?.[file] ?? { peakMs: 0, gain: 1 };
-      const peak = c.durMs ? 0 : info.peakMs / rate;
-      const startMs = c.atMs - o.fromMs - peak + late;
-      if (startMs + peak < 0 || startMs >= o.durMs || info.gain === 0) return;
-      const hp = HIGH_PASS[c.kind];
-      plays.push({ file, startMs, rate, tail: c.durMs ? c.durMs / 1000 : Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
-    });
-  }
+  const fmt = STEREO;
+  const voiceDb = o.voiceDb ?? 0;
+  // A stem goes next to unadjusted dialogue in the editor.
+  const stemGain = o.voiceKeyOnly ? 10 ** (-voiceDb / 20) : 1;
+  const plays = soundPlays(cues, files, o);
   if (plays.length === 0 && !o.music) return null;
   const used = [...new Set(plays.map((p) => p.file))];
   const inputs = used.flatMap((f) => ['-i', f]);
@@ -396,19 +438,20 @@ export function sfxMix(
     });
   });
   const voice: string[] = [];
+  const leveled = fmt + (voiceDb ? `,volume=${voiceDb.toFixed(2)}dB` : '');
   const mixIns: string[] = [];
   if (o.voice) {
     // voiceKeyOnly (overlay stems): the voice only drives the ducking; it is not in the mix.
     if (o.voiceKeyOnly) {
-      if (o.music) voice.push(`[${o.voice}]${fmt}[vkey]`);
+      if (o.music) voice.push(`[${o.voice}]${leveled}[vkey]`);
     } else {
-      voice.push(`[${o.voice}]${fmt}${o.music ? ',asplit=2[voice][vkey]' : '[voice]'}`);
+      voice.push(`[${o.voice}]${leveled}${o.music ? ',asplit=2[voice][vkey]' : '[voice]'}`);
       mixIns.push('[voice]');
     }
   }
   if (o.music) {
     const dur = o.durMs / 1000;
-    const fadeOut = Math.min(1.5, dur / 4);
+    const fadeOut = Math.min(0.12, dur / 4);
     inputs.push('-stream_loop', '-1', '-i', o.music);
     const bed =
       `[${o.firstInput + used.length}:a]${fmt},atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS,` +
@@ -418,12 +461,22 @@ export function sfxMix(
       `afade=t=in:d=0.6,afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`;
     if (o.voice) {
       parts.push(`${bed}[bed0]`);
-      parts.push('[bed0][vkey]sidechaincompress=threshold=0.02:ratio=5:attack=20:release=450:knee=4[bed]');
+      parts.push('[bed0][vkey]sidechaincompress=threshold=0.035:ratio=2.5:attack=20:release=450:knee=4[bed]');
     } else parts.push(`${bed}[bed]`);
     mixIns.push('[bed]');
   }
-  const ins = mixIns.concat(labels);
+  const seconds = o.durMs / 1000;
+  if (labels.length) {
+    // Fade only the effects at the cut. Do not fade the source's final syllable.
+    const fade = Math.min(0.09, seconds / 3);
+    parts.push(`${labels.join('')}amix=inputs=${labels.length}:normalize=0:duration=longest,` +
+      `afade=t=out:st=${(seconds - fade).toFixed(4)}:d=${fade.toFixed(4)}[effects]`);
+    mixIns.push('[effects]');
+  }
+
   // normalize=0: amix would otherwise divide every input (the voice too) by the input count.
-  const mix = `${ins.join('')}amix=inputs=${ins.length}:normalize=0:duration=longest:dropout_transition=0,aresample=192000,alimiter=limit=0.63:level=false,aresample=48000[aout]`;
+  const mix = `${mixIns.join('')}amix=inputs=${mixIns.length}:normalize=0:duration=longest:dropout_transition=0,` +
+    (stemGain !== 1 ? `volume=${stemGain.toFixed(5)},` : '') +
+    `apad=whole_dur=${seconds},atrim=duration=${seconds},aresample=192000,alimiter=limit=0.68:level=false:latency=true,aresample=48000[aout]`;
   return { inputs, graph: [...voice, ...parts, mix].join(';') };
 }

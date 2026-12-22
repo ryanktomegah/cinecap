@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { existsSync } from 'node:fs';
-import { SOCIAL_SAFE_AREA, type AnimationStyle, type PositionPreset, type SafeArea, type StyleOptions } from '../core/types.js';
+import { SOCIAL_SAFE_AREA, type AnimationStyle, type PositionPreset, type SafeArea, type StyleOptions, type Timeline } from '../core/types.js';
 import { registerFonts } from '../layout/index.js';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { auditionSound } from '../render/encode.js';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
 import { captionVideo, defaultOutput, getTranscript, renderTimelineFile, type LlmConfig } from '../pipeline.js';
 import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.js';
 import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
+import { registerScore } from './score.js';
 
 const ANIMATIONS: AnimationStyle[] = ['pop', 'slide', 'fade', 'bounce', 'typewriter', 'wave', 'cinematic', 'highlight'];
 const POSITIONS: PositionPreset[] = [
@@ -20,6 +22,18 @@ const num = (min: number, max: number) => (v: string) => {
   if (!Number.isFinite(n) || n < min || n > max) throw new InvalidArgumentError(`expected a number from ${min} to ${max}`);
   return n;
 };
+const soundTake = (v: string) => {
+  const n = num(0, 1e9)(v);
+  if (!Number.isInteger(n)) throw new InvalidArgumentError('expected an integer take number');
+  return n;
+};
+function soundOptions(o: { sfx?: boolean | string; sfxDb?: number; soundTake?: number }): Partial<StyleOptions> {
+  return {
+    ...(o.sfx ? { sfx: typeof o.sfx === 'string' ? resolve(o.sfx) : true } : {}),
+    ...(o.sfxDb != null ? { sfxDb: o.sfxDb } : {}),
+    ...(o.soundTake != null ? { soundTake: o.soundTake } : {}),
+  };
+}
 const hex = (v: string) => {
   if (!/^#?[0-9a-f]{6}$/i.test(v)) throw new InvalidArgumentError('expected a hex colour like #F5C542');
   return v.startsWith('#') ? v : `#${v}`;
@@ -126,7 +140,9 @@ program
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
   .option('--fx <list>', 'key-word effects. auto (default): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
-  .option('--sfx [folder]', 'sound mix: open/close hooks, a hit/glitch/whoosh/pop on effect words (8 s apart), typing and ticks on highlights between them. The bundled CC0 set, or your folder of those files. Overlays get a separate .sound.wav')
+  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--music <file>', 'music bed: looped under the whole clip, faded in and out, ducked under the voice (dips while someone talks, swells in the pauses)')
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
@@ -170,13 +186,13 @@ program
   .option('-q, --quiet', 'no progress output')
   .action(async (input: string, o: Record<string, any>) => {
     if (!existsSync(input)) throw new InvalidArgumentError(`file not found: ${input}`);
-    const style: Partial<StyleOptions> = {};
+    const style: Partial<StyleOptions> = soundOptions(o);
+    if (o.sfxDb != null || o.soundTake != null) style.sfx ??= true;
     if (o.animation) style.animation = o.animation;
     if (o.position) style.position = o.position;
     if (o.font1) style.font1 = o.font1;
     if (o.font2) style.font2 = o.font2;
     if (o.color) style.colorOverride = o.color;
-    if (o.sfx) style.sfx = typeof o.sfx === 'string' ? resolve(o.sfx) : true;
     if (typeof o.music === 'string') style.music = resolve(o.music);
     if (o.accent === false) style.accentKeyWords = false;
     if (typeof o.accent === 'string') style.accentOverride = o.accent;
@@ -288,17 +304,41 @@ with no times and it is placed between its neighbours. Then: cinecap <input> -t 
     if (!o.quiet) process.stderr.write(`✓ ${transcript.words.length} words, language ${transcript.language} → ${output}\n`);
   });
 
+registerScore(program);
+
+program
+  .command('sound')
+  .description('audition a timeline as a WAV and print the cue list as JSON')
+  .argument('<timeline>', 'timeline JSON from --timeline')
+  .requiredOption('-o, --output <file>', 'output .wav')
+  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
+  .action(async (path: string, o: Record<string, any>) => {
+    const timeline = JSON.parse(await readFile(resolve(path), 'utf8')) as Timeline;
+    if (timeline.version !== 1) throw new Error('Unsupported timeline version');
+    if (!/\.wav$/i.test(o.output)) throw new Error('Sound auditions require a .wav output');
+    Object.assign(timeline.style, soundOptions(o));
+    if (!timeline.style.sfx) timeline.style.sfx = true;
+    const cues = await auditionSound(timeline, resolve(o.output));
+    process.stdout.write(JSON.stringify(cues, null, 2) + '\n');
+  });
+
 program
   .command('render')
   .description('render a saved (and possibly hand-edited) timeline JSON')
   .argument('<timeline>', 'timeline JSON from --timeline')
   .requiredOption('-o, --output <file>', 'output video')
+  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--overlay', 'transparent overlay instead of burn-in')
   .option('--font-file <path>', 'extra font file or folder (repeatable)', collect, [] as string[])
   .option('--crf <n>', 'H.264 quality', num(0, 51))
   .action(async (timeline: string, o: Record<string, any>) => {
     const ui = makeProgress(false);
     await renderTimelineFile(timeline, {
+      sound: soundOptions(o),
       output: o.output,
       mode: o.overlay ? 'overlay' : 'burn',
       fonts: o.fontFile,

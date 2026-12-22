@@ -297,11 +297,15 @@ export interface StyleOptions {
   fxAuto?: boolean;
   fx?: Array<'invert' | 'bar' | 'glitch'>;
   /**
-   * Key-word sounds (see render/sfx.ts): true for the bundled CC0 set, or a folder holding
+   * Key-word sounds (see render/sfx.ts): true for the bundled set, or a folder holding
    * whoosh, glitch, hit and pop sound files. Burn mixes them under the voice; overlays write a
-   * separate <output>.sfx.wav stem. [off]
+   * separate <output>.sound.wav stem. [off]
    */
   sfx?: boolean | string;
+  /** Effects trim in dB relative to the automatic mix. [0] */
+  sfxDb?: number;
+  /** Select an alternate sound arrangement independently of the visual seed. */
+  soundTake?: number;
   /** Music bed: an audio file looped under the clip, ducked under the voice. [none] */
   music?: string;
   /** With sfx: the texture layer (the folder's `text`, `type`, `typeline` files) between the big moments. On unless false. */

@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cinecap · Sound library</title>
+<style>
+*{box-sizing:border-box}body{background:#101215;color:#e9ebed;font:16px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;margin:0}
+main{max-width:1160px;margin:auto;padding:36px 5vw}small{color:#99e4cf;letter-spacing:2px;font:13px monospace}
+h1{font-size:36px;letter-spacing:-1px;margin:18px 0 4px}p{color:#b2b9be;margin:0 0 24px}
+section,nav,footer,header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,footer{justify-content:space-between}
+button,input,select{background:#20252a;color:#e9ebed;border:1px solid #40474c;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer;min-width:0}input{flex:1;min-width:210px}
+nav{margin:18px 0}button:hover,button[aria-pressed=true]{background:#9be7cf;color:#0d2823}
+article{position:sticky;top:0;background:#151d21;border-radius:10px;padding:12px 18px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid #354348;margin:20px 0}
+audio{width:min(480px,100%)}#title{max-width:48%;overflow-wrap:anywhere}#results section{padding:13px 0;border-bottom:1px solid #2a3136;gap:16px}
+section div{flex:1;min-width:130px;overflow-wrap:anywhere}span{display:block;color:#9ba8af;font-size:13px}a{color:#97d6c5;font-size:14px}footer{margin-top:15px}
+@media(max-width:680px){#title{max-width:100%}article{gap:6px}body{font-size:14px}main{padding:22px 4vw}h1{font-size:29px}button{padding:7px 9px}}
+</style>
+<main><header><small>CINECAP / SOUND LIBRARY</small><small id="total"></small></header>
+<h1>Find a sound by ear</h1><p>Choose a feeling to rank recordings by audio similarity. These are suggestions to audition. Search filters the filenames and categories.</p>
+<section><input type="search" placeholder="Search the library" aria-label="Search" id="search"><select id="family" aria-label="Sound family"><option>Everything</option><option>Music</option><option>Instruments</option><option>Effects</option></select>
+<select id="length" aria-label="Duration"><option value="9999">Any duration</option><option value="1">Up to 1 s</option><option value="5">Up to 5 s</option><option value="15">Up to 15 s</option></select></section>
+<nav></nav><article><div id="title">Choose a recording</div><audio controls id="player" preload="none"></audio></article>
+<header><span id="count"></span><span>Plays the closest indexed excerpt</span></header>
+<div id="results"></div><footer><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></footer></main>
+<script>
+const [tags,data]=/*CATALOG*/;
+const $=id=>document.getElementById(id),audio=$('player'),limit=24;
+let mode=0,page=0;
+$('total').textContent=data.length+' RECORDINGS';
+function elem(type,text){let el=document.createElement(type);el.textContent=text;return el}
+tags.forEach((name,i)=>{const b=elem('button',name);b.onclick=()=>{mode=i;page=0;render()};document.querySelector('nav').append(b)});
+function family(x){return x.category==='music'||x.file.includes('/FreePD/')?'Music':/\/(VCSL|VSCO-2-CE)\//.test(x.file)?'Instruments':'Effects'}
+function render(){
+document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===mode)));
+const term=$('search').value.trim().toLowerCase(),kind=$('family').value;
+const rows=data.filter(x=>(kind==='Everything'||family(x)===kind)&&x.duration<=+$('length').value&&(x.file+' '+x.category).toLowerCase().includes(term)).sort((a,b)=>b.score[mode]-a.score[mode]);
+$('count').textContent=rows.length+' results';$('results').replaceChildren();
+rows.slice(page*limit,(page+1)*limit).forEach(x=>{
+ const row=elem('section',''),b=elem('button','Play'),name=x.file.split('/').pop(),t=elem('div',name),src=elem('a','Source');
+ src.href=x.source;src.target='_blank';src.rel='noreferrer';
+ t.append(elem('span',family(x)+'  /  '+x.file.split('/')[1]+'  /  '+x.duration.toFixed(2)+' s'));
+ b.onclick=()=>{const start=x.start[mode];$('title').textContent=name;audio.src=x.file.split('/').map(encodeURIComponent).join('/');audio.onloadedmetadata=()=>{audio.currentTime=start};audio.play().catch(()=>{$('title').textContent='Open locally with a browser supporting this audio format.'})};
+ row.append(b,t,src);$('results').append(row)
+});
+$('prev').disabled=page===0;$('next').disabled=(page+1)*limit>=rows.length;
+$('page').textContent=rows.length?'Page '+(page+1)+' of '+Math.ceil(rows.length/limit):'No matches'}
+for(const id of ['search','family','length'])$(id).oninput=()=>{page=0;render()};
+for(const id of ['prev','next'])$(id).onclick=()=>{page+=id==='prev'?-1:1;render();window.scrollTo(0,0)};
+render()
+</script></html>

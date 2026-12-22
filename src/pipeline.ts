@@ -356,11 +356,15 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
 /** Re-render a saved (possibly hand-edited) timeline JSON. */
 export async function renderTimelineFile(
   timelinePath: string,
-  opts: { output: string; mode?: 'burn' | 'overlay'; fonts?: string[]; crf?: number; progress?: (pct: number) => void },
+  opts: { output: string; sound?: Pick<StyleOptions, 'sfx' | 'sfxDb' | 'soundTake'>; mode?: 'burn' | 'overlay'; fonts?: string[]; crf?: number; progress?: (pct: number) => void },
 ): Promise<void> {
   registerFonts(opts.fonts);
   const timeline = JSON.parse(await readFile(resolve(timelinePath), 'utf8')) as Timeline;
   if (timeline.version !== 1) throw new Error(`Unsupported timeline version ${String(timeline.version)}`);
+  if (opts.sound && Object.keys(opts.sound).length) {
+    Object.assign(timeline.style, opts.sound);
+    if (!timeline.style.sfx) timeline.style.sfx = true;
+  }
   await renderVideo(timeline, { output: resolve(opts.output), mode: opts.mode ?? 'burn', crf: opts.crf, onProgress: opts.progress });
 }
 

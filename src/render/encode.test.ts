@@ -9,7 +9,8 @@ import type { MatteSource } from '../core/types.js';
 import type { GhostPlan } from './contrast.js';
 import type { DepthPlan } from './depth.js';
 import { captionBounds, drawFrame } from './draw.js';
-import { ffmpegArgs, fpsRational, hasHardwareProRes, renderVideo, type RenderStats } from './encode.js';
+import { measureSource } from './sfx.js';
+import { auditionSound, ffmpegArgs, fpsRational, hasHardwareProRes, renderVideo, type RenderStats } from './encode.js';
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 
@@ -78,6 +79,33 @@ describe.skipIf(!hasFfmpeg)('renderVideo (ffmpeg, synthetic 2 s clip)', () => {
     expect(stats!.emptyFrames).toBeGreaterThan(0); // before 200 ms and after 1900 ms
     expect(stats!.reusedFrames).toBeGreaterThan(0); // settled holds reuse pixels
   });
+
+  it('meters a real source and renders the chosen take in burn, WAV and overlay modes', async () => {
+    const t = timeline();
+    t.style.sfx = true;
+    t.style.soundTake = 2;
+    const meter = await measureSource('ffmpeg', src);
+    expect(meter.voiceDb).toBeGreaterThan(2);
+    expect(meter.momentary.length).toBeGreaterThanOrEqual(19);
+    const wav = join(dir, 'listen.wav');
+    expect((await auditionSound(t, wav)).length).toBeGreaterThan(0);
+    expect(Number(probe(wav).format.duration)).toBeCloseTo(2, 2);
+    const burn = join(dir, 'sound.mp4');
+    await renderVideo(t, { output: burn, mode: 'burn' });
+    expect(probe(burn).streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
+    // Direct a single short tick so the last 200 ms are known to be empty.
+    // Automatic hooks can still have a reverb tail here.
+    t.groups[0]!.words[1]!.sound = 'text';
+    t.style.sfxText = false;
+    await renderVideo(t, { output: join(dir, 'sound.mov'), mode: 'overlay' });
+    const stem = join(dir, 'sound.sound.wav');
+    expect(Number(probe(stem).format.duration)).toBeCloseTo(2, 2);
+    const tail = (path: string) => execFileSync('ffmpeg', ['-v', 'error', '-ss', '1.8', '-i', path, '-f', 's16le', '-']);
+    const tick = execFileSync('ffmpeg', ['-v', 'error', '-ss', '0.45', '-i', stem, '-t', '0.4', '-f', 's16le', '-']);
+    expect(tick.some((v) => v !== 0)).toBe(true);
+    expect(tail(stem).some((v) => v !== 0)).toBe(false);
+    expect(tail(wav).some((v) => v !== 0)).toBe(true);
+  }, 15000);
 
   it('preserves variable-rate phone footage frame timestamps without dropping or duplicating frames', async () => {
     const variable = join(dir, 'variable.mp4');

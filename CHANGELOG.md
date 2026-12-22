@@ -13,29 +13,22 @@
   bright wall, light over a dark shirt), `bar` (a bar lands where the word goes and wipes away to
   reveal it), `glitch` (typeface flicker and sliced shake as the word lands). `invert` works in
   burned-in video only; overlays and the preview draw those words normally.
-- **`--sfx`: a sound mix in three layers, placed like an editor's.**
-  - *Hooks.* A folder's `open` plays as the first word lands and `close` as the last word ends:
-    the video opens on a short riser into a shutter and a ringing boom, and ends on a fast whoosh
-    into a boom. Whooshes belong at the start, the end and real transitions, never mid-sentence.
-  - *Beats.* Effect words get the big sound (`hit` on `invert`, `glitch` on `glitch`, `whoosh` on
-    `bar` when the folder has one, `pop` on other key words): punchlines first (sentence ends), at
-    least 8 s apart and 1 s clear of the hooks. A sound rings until the next one takes over.
-  - *Texture,* between them, on by default when the folder has the files (`style.sfxText: false`
-    turns it off): a long highlighted word gets a short burst of real typing (`type`, `type.2`…),
-    a short one (4 letters or fewer) a tick (`text`), never the same three times running; captions
-    with no highlight tick. A `typeline` (a fast typewriter) plays on a highlighted word from the
-    moment it lands until it ends, and stays rare: at most three in any 30 s, 7.5 s apart. The
-    texture sits about 10 dB under the voice.
-- **Directed sound.** A word in a timeline JSON can name its own sound (`"sound": "tension"`, a
-  recipe in the folder). Once any word does, the beats are only those words; hooks are named
-  (`intro`, `outro`) and the texture still plays around them. `intro`, `tension`, `release` and
-  `outro` carry their own levels.
-- **Recipes and placement.** A kind is a stack played together (`hit.wav` + `hit-riser.wav` +
-  `hit-boom.wav`); numbered stacks (`hit.2.wav`…) take turns. Each file is measured once: its
-  loudest 50 ms sets its level and lands on the picture's event (a typeline starts on it
-  instead). Every reuse is re-pitched (texture by a semitone at most) so nothing repeats,
-  whooshes and texture are high-passed, and the mix is limited at 4× oversampling so AAC never
-  passes 0 dBFS. A small CC0 set ships in `assets/sfx` (Kenney, artisticdude).
+- **Adaptive sound design.** `--sfx` uses phrase roles, pacing, pauses and measured source
+  levels to choose openings, accents, textures and endings. Includes 32 synthesized sounds
+  with ten openings. Named alternatives, numbered stacks and custom layers are supported.
+  The previous CC0 kit is in `assets/sfx/classic`.
+- **Local scoring.** With the optional models and library, `cinecap score` selects full-length
+  music, interprets story beats and layers effects. Use `--captions` with a timeline,
+  `--picture` for a matching render and `--dramatic` for a stronger opening.
+  `learn-sound` fits personal preferences from saved blind reviews.
+- **Music endings.** A 120 ms fade keeps the bed under the last words. Use
+  `score --music-coverage adaptive` for early exits or voice-only passages.
+- **Audio auditions.** `cinecap sound` makes a WAV and prints cue JSON. `--sound-take`
+  changes sound choices independently of the visual seed. `--sfx-db` trims the effects.
+  Word-level `sound` overrides remain available for manual direction.
+- **Mixing.** Meter the full stereo source and use static gain, cap transient peaks,
+  compensate for limiter latency and share gain across layers. A caption that moves at
+  a camera cut no longer triggers duplicate sounds.
 - **Effects behind the speaker.** The inversion now goes behind the person like bar and glitch
   already did: the person's matte cuts the negative too.
 - **Directed effects.** A word in a timeline JSON can carry its own `fx` (`["glitch"]`, `[]` for
@@ -43,8 +36,7 @@
   `cinecap render` the timeline. All effects on every key word reads as noise; one per idea reads
   as editing.
 - **`--music <file>`: music bed.** Looped under the clip, faded in and out, bass cut, levelled and
-  ducked under the voice by a sidechain compressor (about 7 dB under the voice in the pauses, as
-  in the reference edit). Overlays write sounds and bed to `<output>.sound.wav`.
+  ducked under the voice by a sidechain compressor. Overlays write sounds and bed to `<output>.sound.wav`.
 - **Captions keep clear of products, props and logos.** A small object detector (NanoDet-Plus,
   Apache-2.0) finds phones, bottles, laptops, screens and similar objects once per shot, and
   captions are kept off them. An eye-catch map (U²-Net-p, Apache-2.0) makes captions prefer calm

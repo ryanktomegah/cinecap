@@ -23,7 +23,7 @@ import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
 import { hasFx, barSpan, glitchFrame } from './fx.js';
-import { analyzeSounds, sfxCues, sfxFiles, sfxMix } from './sfx.js';
+import { prepareSound, sfxMix } from './sfx.js';
 import { groupStyle } from './animate.js';
 
 export interface EncodeOptions {
@@ -567,16 +567,14 @@ async function renderFrames(
   const invert = opts.mode === 'burn' && wantsInvert(timeline);
   const durMs = frames * frameMs;
   // Key-word sounds: mixed under the voice in burn (inputs 0 = video, 1 = frames, 2+ = sounds).
-  const sfxDir = timeline.style.sfx;
-  const files = sfxDir ? sfxFiles(typeof sfxDir === 'string' ? sfxDir : undefined) : {};
-  const cues = sfxDir ? sfxCues(timeline, new Set(Object.keys(files))) : [];
-  // Measure each sound once (peak time, level) so it lines up with the picture and mixes evenly.
-  const info = cues.length ? await analyzeSounds(ffmpeg, Object.values(files).flat(2)) : {};
-  const music = timeline.style.music;
-  const sfx =
-    opts.mode === 'burn' && (cues.length > 0 || music)
-      ? sfxMix(cues, files, { fromMs, durMs, firstInput: 2, voice: audio === 'none' ? null : '0:a:0', info, ...(music ? { music } : {}) })
-      : null;
+  const hasSource = opts.mode === 'burn' ? audio !== 'none'
+    : !!(timeline.style.sfx || timeline.style.music) && !!(await probeJson(ffprobe, timeline.video.path)).audio;
+  const { files, cues, music, ...balance } = await prepareSound(ffmpeg, timeline, hasSource);
+  const mixing = cues.length > 0 || !!music;
+  const mixOptions = { fromMs, durMs, ...balance, music };
+  const sfx = opts.mode === 'burn' && mixing
+    ? sfxMix(cues, files, { ...mixOptions, firstInput: 2, voice: hasSource ? '0:a:0' : null })
+    : null;
   const args = ffmpegArgs(timeline, {
     box,
     invert,
@@ -752,10 +750,9 @@ async function renderFrames(
   if (opts.mode === 'overlay' && (cues.length > 0 || music)) {
     // Overlays carry no audio: the sounds and the bed (ducked under the source voice, which is not
     // in the stem) go to a stem beside the video, for the editor's timeline.
-    const probe = music ? await probeJson(ffprobe, timeline.video.path).catch(() => ({}) as { audio?: string }) : {};
-    const key = music && probe.audio ? ['-ss', (fromMs / 1000).toFixed(3), '-i', timeline.video.path] : [];
+    const key = music && hasSource ? ['-ss', (fromMs / 1000).toFixed(3), '-i', timeline.video.path] : [];
     const stem = sfxMix(cues, files, {
-      fromMs, durMs, firstInput: key.length ? 1 : 0, voice: key.length ? '0:a:0' : null, voiceKeyOnly: true, info, ...(music ? { music } : {}),
+      ...mixOptions, firstInput: key.length ? 1 : 0, voice: key.length ? '0:a:0' : null, voiceKeyOnly: true,
     });
     if (stem) {
       const out = opts.output.slice(0, opts.output.length - extname(opts.output).length) + '.sound.wav';
@@ -778,4 +775,18 @@ async function renderFrames(
     wallMs: Math.round(wallMs),
     realtime: (frames * frameMs) / wallMs,
   });
+}
+
+/** Audition a saved timeline without rendering a single video frame. */
+export async function auditionSound(timeline: Timeline, output: string) {
+  const ffmpeg = defaultFfmpeg();
+  const { files, cues, ...balance } = await prepareSound(ffmpeg, timeline, timeline.video.hasAudio);
+  const mix = sfxMix(cues, files, {
+    ...balance, fromMs: 0, durMs: timeline.video.durationMs, firstInput: 1,
+    voice: timeline.video.hasAudio ? '0:a:0' : null,
+  });
+  if (!mix) throw new Error('No matching sounds for this timeline.');
+  await runFfmpeg(ffmpeg, ['-v', 'error', '-y', '-i', timeline.video.path, ...mix.inputs,
+    '-filter_complex', mix.graph, '-map', '[aout]', '-c:a', 'pcm_s16le', '-f', 'wav', output]);
+  return cues;
 }

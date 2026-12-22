@@ -129,14 +129,75 @@ The accent colour is picked from the footage (its strongest colour, lightened); 
 | `--color`, `--no-accent` | one fixed colour, or no accent on key words |
 | `--accent yellow` | key-word and highlight colour (hex or yellow, white, orange, red, pink, green, blue, cyan, purple) instead of the one picked from the footage |
 | `--fx <list>` | key-word effects. **`auto` (default):** an editor mixes them by meaning, keeping one look for the whole video: a punchline inverts (the picture's negative inside the letters), a number gets a bar, a question glitches, a key word that ends an ordinary sentence may get a bar or a glitch; asides get none. Each effect at most twice in any 30 s, never twice in a row, accents at least 4 s apart. The choice is written to each word's `fx` in the timeline JSON, so you can change it by hand and `cinecap render`. `none`: no effects. A list (`invert,bar,glitch`, `all`): those effects on every key word |
-| `--sfx [folder]` | a sound mix in three layers. **Hooks:** a folder's `open` as the first word lands, `close` as the last word ends. **Beats:** a `hit` on `invert`, a `glitch` on `glitch`, a `whoosh` on `bar`, a `pop` on other key words, punchlines first and at least 8 s apart, each ringing until the next. **Texture** between them: a burst of typing (`type`) on long highlighted words, a tick (`text`) on short ones and on captions with no highlight, never three alike in a row, and a fast typewriter (`typeline`) on a highlighted word, at most three in any 30 s; about 10 dB under the voice. Each file can be a stack (`hit.wav` + `hit-riser.wav` + `hit-boom.wav`), numbered stacks take turns (`hit.2.wav`…), every reuse is re-pitched, and each file's loudest moment lands on its event. No folder: the bundled CC0 set (`assets/sfx`). In a timeline JSON a word can name its own sound (`"sound": "tension"`), and then only named words carry the big sounds |
-| `--music <file>` | music bed under the whole clip: looped, faded in and out, bass cut so it stays out of the voice, and ducked (it dips while someone talks and swells in the pauses, about 7 dB under the voice). With `--overlay`, sounds and bed go to a separate `<output>.sound.wav` |
+| `--sfx [folder]` | Choose sound effects using speech rhythm, phrase endings, pauses and source levels. Use the built-in kit or a local sound folder. |
+| `--sound-take <n>` | Try another repeatable arrangement without changing the picture. Starts at 0 and enables sound effects. |
+| `--sfx-db <dB>` | Adjust the effects from −24 to +6 dB relative to the automatic mix. Enables sound effects. |
+| `--music <file>` | Loop and fade a music bed, cutting bass and lowering it during speech. Overlays write a separate `<output>.sound.wav` stem. |
 | `--avoid` | what captions keep clear of besides faces: `text`, `objects`, `salient` (comma list), `all` or `none` |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
 | `--uniform`, `--single-line`, `--uppercase`, `--scale` | layout controls |
 | `--min-words`, `--max-words` | caption length |
 | `-m, --model`, `-l, --language` | whisper.cpp model and language |
 | `--from`, `--to` | only caption part of the video (seconds) |
+
+### Audition a sound edit
+
+Save a timeline once. Compare audio takes as WAV files, then render the one you like.
+
+```bash
+cinecap talk.mp4 --timeline talk.json --sfx -o first.mp4
+cinecap sound talk.json --sound-take 0 -o first.wav > first-cues.json
+cinecap sound talk.json --sound-take 1 -o second.wav > second-cues.json
+cinecap render talk.json --sound-take 1 -o second.mp4
+```
+
+The sound director runs locally. It uses timing, text rules, caption roles and 400 ms loudness
+measurements. It can leave a personal introduction clear, build into a question, punctuate
+a number, or skip a closing effect on an unfinished thought. A cut that moves a caption
+doesn't play its sound again. The same source, timeline, kit and take reproduce the same choices.
+A different take can reuse a sound, especially in a small kit.
+
+The automatic mix targets −16 LUFS for the source with a single gain adjustment bounded
+between −12 and +24 dB. It measures everything in the source track, including existing
+music and noise. The output can differ from that target. Effects and music are opt-in.
+An overlay stem leaves out the source and is balanced for the original source level.
+
+**Custom kits.** Use `--sfx ./sounds` with WAV, FLAC, OGG, MP3 or M4A files. Named
+alternatives such as `open.air.wav` and `open.pulse.wav` give the director choices.
+Numbered files such as `type.2.wav` rotate on repeated use. Layers such as `hit-boom.wav`
+play with `hit.wav` and share its gain budget. The folder can also contain `close`, `glitch`,
+`whoosh`, `pop`, `text`, `typeline`, `count`, `suspend`, `resolve` and `lift`.
+The previous CC0 sounds are in `assets/sfx/classic`.
+
+**Direct a word yourself.** Set a word's `"sound": "open.air"` or another exact recipe
+name in the timeline to take over the main cues. Set `style.sfxText` to `false` to silence
+automatic ticks and typing too. Save `style.soundTake` and `style.sfxDb` in the JSON to
+keep your choices across renders.
+
+### Learn sound preferences locally
+
+The experimental `score` command ranks music, sound effects and an original-only mix
+for videos of 1–120 seconds. It needs the [optional local models and sound index](scripts/sound-study/README.md).
+Use the input video or a finished caption render without extra effects.
+
+```bash
+cinecap score clip.mp4 -o scored.mp4 --review choices.html
+cinecap learn-sound ~/Downloads/cinecap-choices.json
+cinecap score another.mp4 -o another-scored.mp4
+cinecap score source.mp4 --picture captions.mp4 --captions captions.timeline.json -o final.mp4
+```
+
+By default, an eligible music track runs through the final words with a short 120 ms fade.
+The scorer avoids doubling detected background music. Use `--music-coverage adaptive` to allow
+late entries, early exits and voice-only passages. To time built-in effects to captions,
+supply the timeline and a matching rendered picture as in the last command. The scorer
+takes audio and story cues from the source. Try `--dramatic` for a stronger opening.
+
+With the [optional story model](scripts/sound-study/README.md#optional-local-story-model), `score` can read timed speech and shape the music and layered accents around changes in the argument. Try `--story on --brief "quiet, uncertain, slowly building tension"` or use `--story off` for the earlier audiovisual scorer.
+
+Open the offline comparison, rate the alternatives and save before running the second command.
+New scores use saved preferences. See the [study and limitations](docs/sound-study.md).
+The regular caption and sound commands work independently.
 
 ## How it works
 
