@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+import drama
+
 HERE = Path(__file__).resolve().parent
 TARGETS = ("dramatic", "layered", "accent")
 
@@ -206,20 +208,40 @@ def direct(obs, model):
     first = estimate(0)
     feeling = arc.get("opening_feeling")
     # Motion alone is weak evidence. Require story support or a fast edit without speech.
-    supported = feeling in ("awe", "suspense", "urgency") or (not arc and obs["speech"] < 0.2)
+    supported = feeling in drama.PRESSURE or (not arc and obs["speech"] < 0.2)
     # Keep the existing story rule if the experimental classifier fails validation.
     hook = feeling in ("suspense", "urgency")
     if "dramatic" in first:
         hook = supported and first["dramatic"] >= (0.06 if hook else 0.12)
-    hook = hook and obs["music"] < 0.12
-    report = dict(training=model, opening=first, suggest_hook=hook, captions=[], beats=[])
+    contextual = bool(arc and "dramatic" in first and not obs.get("directed_captions"))
+    cuts = drama.panel_cuts(obs) if contextual else []
+    if (
+        feeling in drama.PRESSURE
+        and any(at <= 0.5 for at in cuts)
+        and any(w["startMs"] <= 600 and drama.reliable(w) for w in obs.get("words", []))
+    ):
+        first["panel_support"] = True
+        hook = True
+    hook = hook and obs["music"] < 0.12 and not any(v > 0.3 for v in obs.get("music_curve", [])[:10])
+    report = dict(
+        training=model,
+        opening=first,
+        suggest_hook=hook,
+        captions=[],
+        beats=[],
+        panel_turns=drama.panel_turns(obs, cuts),
+    )
     obs["short_form"] = report
     if not arc:
         for point in obs.get("spots", []):
             report["beats"].append(dict(at=point["at"], **estimate(point["at"])))
     for b in arc.get("beats", []):
         if b["gesture"] != "none" and b["music"] != "bare":
-            report["beats"].append(dict(at=b["at"], **estimate(b["at"])))
+            forecast = dict(at=b["at"], **estimate(b["at"]))
+            evidence = drama.delivery(obs, b) if contextual else None
+            if evidence:
+                forecast["delivery"] = evidence
+            report["beats"].append(forecast)
     if obs.get("directed_captions"):
         report["manual_captions"] = True
         report["suggest_hook"] = False
@@ -279,8 +301,10 @@ def shape(group, beat, obs):
     if "layered" not in forecast:
         return group
     timing_ms = plan["training"]["timing"]
-    pressure = beat["feeling"] in ("awe", "suspense", "urgency")
-    dramatic = pressure and forecast.get("dramatic", 0) >= 0.12
+    pressure = beat["feeling"] in drama.PRESSURE
+    dramatic = pressure and (
+        forecast.get("dramatic", 0) >= 0.12 or forecast.get("delivery", {}).get("emphasized", False)
+    )
     sparse = forecast["layered"] < 0.08 and not dramatic
     result = []
     for layer in group:

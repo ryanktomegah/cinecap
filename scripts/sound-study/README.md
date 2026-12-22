@@ -38,7 +38,7 @@ A suspenseful or urgent opening can trigger a low pulse or a short impact automa
 node bin/cinecap.mjs score clean.mp4 --short-form --picture captioned.mp4 --captions captioned.timeline.json -o pilot.mp4
 ```
 
-The optional model adjusts the opening, the spacing and density of layers, and the level and frequency of caption effects. The clean input supplies picture measurements. Visible effects or large lettering in the timeline signal graphic emphasis. Use the same inputs without `--short-form` as a control. See [training data, evaluation and limitations](../../docs/short-form-training.md).
+The optional model adjusts the opening, the spacing and density of layers, and the level and frequency of caption effects. With story scoring enabled, timed words and pitch can support emphasis on still shots. A local change near a spoken comparison can receive a quiet sweep. The clean input supplies picture measurements. Visible effects or large lettering in the timeline signal graphic emphasis. Use the same inputs without `--short-form` as a control. See [training data, evaluation and limitations](../../docs/short-form-training.md).
 
 ## Optional local story model
 

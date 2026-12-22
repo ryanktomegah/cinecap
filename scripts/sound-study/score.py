@@ -39,7 +39,7 @@ def score(
     ):
         raise ValueError("Choose a new output path to keep the original files intact")
     output.parent.mkdir(parents=True, exist_ok=True)
-    obs = observe(root, source)
+    obs = observe(root, source, short_form=short_form)
     if picture and abs(probe(picture)[0] - obs["duration"]) > 0.05:
         raise ValueError("Picture and source must use the same edit and duration")
     picture = picture or source

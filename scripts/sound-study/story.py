@@ -124,6 +124,8 @@ def evidence(root, obs, words):
         for i, g in enumerate(groups[1:], 1)
     ]
     pitch = pitch_curve(obs["pcm"]) if words else np.array([])
+    obs["pitch_curve"] = pitch
+    obs["words"] = [w for group in groups for w in group]
     rms = obs["rms"]
     baseline = max(1e-6, np.percentile(rms, 80))
     scene = obs["scenes"] @ anchors(root, "")[0].T

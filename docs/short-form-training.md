@@ -2,6 +2,17 @@
 
 `cinecap score --short-form` fits three small logistic models from [reviewed windows](../scripts/sound-study/short-form.csv). They estimate whether an edit like this had a dramatic accent, a layered sound gesture or an accent coinciding with animated text. The existing 512-film model still selects music. The switch only affects added sounds. It is off by default.
 
+## How story scoring changes the cues
+
+With story scoring available, the scorer checks two extra signals before mixing. These are experimental editing rules. The three fitted probabilities stay unchanged.
+
+- **Spoken emphasis.** When the story identifies a timed word expressing urgency, suspense or awe, compare its median voiced pitch with the surrounding 1.5 seconds on each side. A shift of at least 2.5 semitones plus a nearby word gap of at least 240 ms, or a shift of at least 5 semitones, can retain the lead, contact and available musical tail even on a still shot. Missing or unstable pitch, suspected octave errors and large changes between the surrounding voices disable this override. The rule can reshape an existing gesture but cannot invent a new impact.
+- **Local changes.** At 10 frames per second, compare overlapping 16 × 12 regions of the 64 × 36 picture with the full frame and nearby frames. A conspicuous local change in the first half second can support an opening cue if speech begins promptly and the story supports it. Later, a change within 450 ms of a recognized English or French comparison or reversal can receive one soft sweep. Existing music, protected passages and nearby gestures take priority. The sweep replaces an automatic caption accent within 600 ms. Explicit caption direction disables these additions.
+
+Look under `short_form.beats[].delivery`, `short_form.opening.panel_support` and `short_form.panel_turns` for the supporting evidence. Check `layers` for what actually played. To compare, keep the same source, transcript and story settings, then audition both the complete mix and the exported design track.
+
+Word gaps come from transcript timing. Pitch estimates can follow instruments or a second speaker. A regional change can be a title card or camera movement, and the phrase list only covers a few constructions. The validation scores below measure the fitted models alone. Use fresh videos and blind listening to evaluate the combined behavior.
+
 ## Evidence and limitations
 
 The pilot covers **73 distinct vertical edits**, with two three-second samples per edit. I listened to the first three seconds and to a window starting one second before the largest frame change in the central 30–70% of each edit. I compared those excerpts with frames sampled every half second. This samples a likely transition and an opening. No ending-specific behavior was trained. Full music coverage and dialogue protection still apply.

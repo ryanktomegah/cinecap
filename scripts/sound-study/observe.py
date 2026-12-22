@@ -151,7 +151,7 @@ def spots(change, rms, speech, music, duration):
     return choices
 
 
-def frame_changes(source, duration):
+def frame_deltas(source, duration):
     """10 Hz luminance changes shared by the scorer and reference measurements."""
     pixels = (
         np.frombuffer(
@@ -179,13 +179,27 @@ def frame_changes(source, duration):
         .reshape(-1, 64 * 36)
         .astype("f")
     )
-    return np.abs(np.diff(pixels, axis=0, prepend=pixels[:1])).mean(1)
+    return np.abs(np.diff(pixels, axis=0, prepend=pixels[:1]))
 
 
-def observe(root, source):
+def frame_changes(source, duration):
+    return frame_deltas(source, duration).mean(1)
+
+
+def regional_changes(delta):
+    """Largest 16x12 region on a half-overlapping grid in each 64x36 frame."""
+    cells = delta.reshape(-1, 6, 6, 8, 8).mean((2, 4))
+    patches = np.lib.stride_tricks.sliding_window_view(cells, (2, 2), axis=(1, 2))
+    return patches.mean((-1, -2)).max((1, 2))
+
+
+def observe(root, source, *, short_form=False):
     duration, has_audio = probe(source)
     rms, speech, music, pcm = sound(root, source, duration, has_audio)
-    change = frame_changes(source, duration)[: len(rms)]
+    delta = frame_deltas(source, duration)[: len(rms)]
+    change = delta.mean(1)
+    regional = regional_changes(delta) if short_form else None
+    del delta
     change = np.pad(change, (0, len(rms) - len(change)))
     count = int(np.ceil(duration / 10))
     model = session("vision", root)
@@ -204,6 +218,7 @@ def observe(root, source):
         pcm=pcm,
         rms=rms,
         change=change,
+        regional=regional,
         gain=float(np.clip(-17 - 20 * np.log10(max(active, 1e-6)), -15, 16)) if active > 0.0001 else 0.0,
         spots=spots(change, rms, speech, music, duration),
     )

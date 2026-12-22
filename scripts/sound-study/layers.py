@@ -324,6 +324,30 @@ def accents(obs, narrative):
             )
         )
     has_hook = bool(result)
+    if has_hook:
+        occupied.append(0)
+    # Let an existing gesture carry the turn. Otherwise align a single soft sweep
+    # to the change in the picture, leaving the following caption unaccented.
+    for turn in short.get("panel_turns", []):
+        at = turn["at"]
+        local = obs.get("music_curve", [])[max(0, round(at * 10) - 4) : round(at * 10) + 5]
+        if obs["music"] >= 0.12 or any(v > 0.3 for v in local):
+            continue
+        if not 0.4 <= at <= obs["duration"] - 0.4 or not available(at, 2.3):
+            continue
+        if any(a < at + 0.4 and b > at - 0.4 for a, b in quiet):
+            continue
+        result.append(
+            dict(
+                bus="effects",
+                kit="builtin",
+                role="panel turn",
+                file="whoosh.soft.flac",
+                at=at,
+                level=-27 - 4 * obs["speech"],
+            )
+        )
+        occupied.append(at)
     for cue in obs.get("caption_cues", []):
         if has_hook and (cue["file"].startswith("open.") or cue["at"] < 1.2):
             continue
