@@ -151,9 +151,8 @@ def spots(change, rms, speech, music, duration):
     return choices
 
 
-def observe(root, source):
-    duration, has_audio = probe(source)
-    rms, speech, music, pcm = sound(root, source, duration, has_audio)
+def frame_changes(source, duration):
+    """10 Hz luminance changes shared by the scorer and reference measurements."""
     pixels = (
         np.frombuffer(
             sp.check_output(
@@ -180,7 +179,13 @@ def observe(root, source):
         .reshape(-1, 64 * 36)
         .astype("f")
     )
-    change = np.abs(np.diff(pixels, axis=0, prepend=pixels[:1])).mean(1)[: len(rms)]
+    return np.abs(np.diff(pixels, axis=0, prepend=pixels[:1])).mean(1)
+
+
+def observe(root, source):
+    duration, has_audio = probe(source)
+    rms, speech, music, pcm = sound(root, source, duration, has_audio)
+    change = frame_changes(source, duration)[: len(rms)]
     change = np.pad(change, (0, len(rms) - len(change)))
     count = int(np.ceil(duration / 10))
     model = session("vision", root)

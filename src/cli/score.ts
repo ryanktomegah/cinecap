@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { Option, type Command } from 'commander';
 
 import type { Timeline } from '../core/types.js';
+import { groupStyle, wordAppearMs } from '../render/animate.js';
+import { hasFx, KEY_FX } from '../render/fx.js';
 import { prepareSound, soundPlays } from '../render/sfx.js';
 
 const script = fileURLToPath(new URL('../../scripts/sound-study/score.py', import.meta.url));
@@ -38,9 +40,10 @@ interface ScoreOptions {
   picture?: string;
   captions?: string;
   dramatic?: boolean;
+  shortForm?: boolean;
 }
 
-async function captionCues(video: string, path: string): Promise<string> {
+async function captionCues(video: string, path: string, shortForm = false): Promise<string> {
   const timeline = JSON.parse(await readFile(resolve(path), 'utf8')) as Timeline;
   if (timeline.version !== 1 || !timeline.video || !timeline.style || !Array.isArray(timeline.groups)) {
     throw new Error('Expected a Cinecap v1 caption timeline');
@@ -50,9 +53,18 @@ async function captionCues(video: string, path: string): Promise<string> {
   const { durationMs, hasAudio } = timeline.video;
   const { cues, files, info, sfxDb } = await prepareSound('ffmpeg', timeline, hasAudio);
   const plays = soundPlays(cues, files, { fromMs: 0, durMs: durationMs, info, sfxDb });
+  // Measure visual emphasis independently of the proposed sound.
+  const graphics = shortForm ? timeline.groups.flatMap((group) => {
+    const style = groupStyle(timeline.style, group);
+    return group.words
+      .filter((w) => w.fontSizePx >= 0.08 * timeline.video.height || KEY_FX.some((fx) => hasFx(style, w, fx)))
+      .map((w) => wordAppearMs(w, group));
+  }) : [];
   return JSON.stringify({
     durationMs,
+    directed: timeline.groups.some((g) => g.words.some((w) => w.sound)),
     cues: plays.map((p) => ({
+      ...(shortForm ? { graphic: graphics.some((ms) => Math.abs(ms - p.atMs) <= 200) } : {}),
       file: basename(p.file), at: p.atMs / 1000, sync: (p.atMs - p.startMs) / 1000,
       length: p.tail, rate: p.rate, highpass: p.hp ?? 36,
       // The scorer measures each sound again, so remove the renderer's normalization.
@@ -76,13 +88,15 @@ export function registerScore(program: Command): void {
     .option('--library <folder>', 'local sound index, models and personal votes', library)
     .option('--picture <video>', 'copy video from a matching caption render while scoring the original')
     .option('--captions <timeline.json>', 'add built-in SFX timed to the caption timeline')
+    .option('--short-form', 'apply the experimental short-form effects model')
     .option('--dramatic', 'request a dramatic opening accent when dialogue allows')
     .action(async (video: string, opts: ScoreOptions) =>
       runStudy(opts.library, [
         'score', resolve(video), '-o', resolve(opts.output), '--story', opts.story,
         '--music-coverage', opts.musicCoverage,
         ...(opts.picture ? ['--picture', resolve(opts.picture)] : []),
-        ...(opts.captions ? ['--caption-cues', await captionCues(video, opts.captions)] : []),
+        ...(opts.captions ? ['--caption-cues', await captionCues(video, opts.captions, opts.shortForm)] : []),
+        ...(opts.shortForm ? ['--short-form'] : []),
         ...(opts.dramatic ? ['--dramatic'] : []),
         ...(opts.transcript ? ['--transcript', resolve(opts.transcript)] : []),
         ...(opts.review ? ['--review', resolve(opts.review)] : []),

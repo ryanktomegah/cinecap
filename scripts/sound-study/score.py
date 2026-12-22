@@ -9,6 +9,7 @@ import tempfile
 import sys
 import subprocess as sp
 import story
+import shortform
 
 from direct import rank
 from mix import render
@@ -29,6 +30,7 @@ def score(
     captions=None,
     dramatic=False,
     picture=None,
+    short_form=False,
 ):
     if not source.is_file() or output.suffix.lower() != ".mp4":
         raise ValueError("Expected an input video and .mp4 output")
@@ -46,6 +48,7 @@ def score(
         if abs(captions["durationMs"] / 1000 - obs["duration"]) > 0.15:
             raise ValueError("Caption timeline duration does not match the video")
         obs["caption_cues"] = captions["cues"]
+        obs["directed_captions"] = captions.get("directed", False)
     if mode == "off" and transcript:
         raise ValueError("A transcript requires story scoring")
     if mode != "off":
@@ -58,6 +61,8 @@ def score(
                 f"Story analysis unavailable ({type(exc).__name__}). Using audiovisual scoring.",
                 file=sys.stderr,
             )
+    if short_form:
+        shortform.direct(obs, shortform.train())
     plans, vectors = rank(root, obs, brief, coverage)
     if coverage == "full" and not any(lay["bus"] == "music" for lay in plans[0]["layers"]):
         reason = "existing music detected" if obs["music"] >= 0.12 else "no long enough recording"
@@ -102,6 +107,7 @@ def main():
     p.add_argument("--music-coverage", choices=["full", "adaptive"], default="full")
     p.add_argument("--caption-cues", type=json.loads)
     p.add_argument("--picture", type=Path)
+    p.add_argument("--short-form", action="store_true")
     p.add_argument("--dramatic", action="store_true")
     args = parser.parse_args()
     if args.action == "learn":
@@ -121,6 +127,7 @@ def main():
         args.caption_cues,
         args.dramatic,
         args.picture,
+        args.short_form,
     )
     if args.review:
         args.review.parent.mkdir(exist_ok=True, parents=True)

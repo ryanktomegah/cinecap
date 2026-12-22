@@ -2,6 +2,7 @@
 
 import subprocess as sp
 import numpy as np
+import shortform
 from tokenizers import Tokenizer
 
 from listen import session, unit
@@ -206,7 +207,7 @@ def compose(event, bed, rows, vectors, obs):
                     fade_out=0.11,
                 )
             )
-    return group, unit(np.mean([vectors[i] for _, i in shapes], axis=0)), weight
+    return shortform.shape(group, b, obs), unit(np.mean([vectors[i] for _, i in shapes], axis=0)), weight
 
 
 def resonance(pcm, seconds, sr):
@@ -303,10 +304,14 @@ def accents(obs, narrative):
         )
 
     opening = arc.get("opening_feeling")
-    dramatic = obs.get("dramatic") or (opening in ("urgency", "suspense") and obs["music"] < 0.12)
+    short = obs.get("short_form", {})
+    auto = short.get("suggest_hook", opening in ("urgency", "suspense") and obs["music"] < 0.12)
+    dramatic = obs.get("dramatic") or auto
     result = []
     if dramatic and available(0, 1.2) and not any(a < 1 for a, _ in quiet):
         quick = opening == "urgency" or obs["motion"] > 0.24 or obs["duration"] < 2
+        if short and not obs.get("dramatic") and "layered" in short["opening"]:
+            quick = obs["duration"] < 2 or short["opening"]["layered"] < 0.15
         result.append(
             dict(
                 bus="effects",

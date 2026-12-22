@@ -193,6 +193,11 @@ late entries, early exits and voice-only passages. To time built-in effects to c
 supply the timeline and a matching rendered picture as in the last command. The scorer
 takes audio and story cues from the source. Try `--dramatic` for a stronger opening.
 
+Add `--short-form` to try the [short-form effects pilot](docs/short-form-training.md).
+It uses timing and picture changes to adjust dramatic accents and layers, and can skip
+typing sounds or ticks under ordinary speech. Add `--captions` for caption effects.
+The pilot is opt-in while cross-creator listening tests are pending.
+
 With the [optional story model](scripts/sound-study/README.md#optional-local-story-model), `score` can read timed speech and shape the music and layered accents around changes in the argument. Try `--story on --brief "quiet, uncertain, slowly building tension"` or use `--story off` for the earlier audiovisual scorer.
 
 Open the offline comparison, rate the alternatives and save before running the second command.

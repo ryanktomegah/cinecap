@@ -32,6 +32,14 @@ Use matching edits with identical start times. Cinecap analyzes the clean input 
 
 A suspenseful or urgent opening can trigger a low pulse or a short impact automatically. `--dramatic` requests this on other clips too. A protected opening or an existing story hit takes priority. Caption accents yield to story effects within 600 ms and to protected dialogue. The JSON plan labels each bundled layer with `kit: "builtin"`. The original audio remains a control in blind comparisons.
 
+## Short-form pilot
+
+```bash
+node bin/cinecap.mjs score clean.mp4 --short-form --picture captioned.mp4 --captions captioned.timeline.json -o pilot.mp4
+```
+
+The optional model adjusts the opening, the spacing and density of layers, and the level and frequency of caption effects. The clean input supplies picture measurements. Visible effects or large lettering in the timeline signal graphic emphasis. Use the same inputs without `--short-form` as a control. See [training data, evaluation and limitations](../../docs/short-form-training.md).
+
 ## Optional local story model
 
 Story scoring requires the `llama-completion` executable from llama.cpp, plus the pinned 1.1 GB Qwen3 model. On macOS with Homebrew, install llama.cpp with `brew install llama.cpp`. From the repository root, after the standard setup below, run the following.

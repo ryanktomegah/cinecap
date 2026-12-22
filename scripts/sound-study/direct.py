@@ -2,6 +2,7 @@
 
 import json
 import layers as design
+import shortform
 import numpy as np
 
 from association import affinity
@@ -101,8 +102,12 @@ def gestures(rows, vectors, obs, weights, prompts):
         return []
     used = set()
     result = []
+    hook = obs.get("short_form", {}).get("suggest_hook") or obs.get("dramatic")
     for point in obs["spots"]:
         at = point["at"]
+        # A generic cut tick should not displace a directed opening.
+        if at < 1.2 and hook:
+            continue
         k = min(len(weights) - 1, int(at / obs["duration"] * len(weights)))
         target = weights[k] @ prompts
         priority = vectors[usable] @ target
@@ -204,7 +209,10 @@ def rank(root, obs, brief="", coverage="full"):
         choices = (
             [design.compose(e, bed, rows, audio, obs) for e in effects]
             if arc
-            else [([layer], texture, weight) for layer, texture, weight in effects]
+            else [
+                (shortform.visual_layers(layer, obs), texture, weight)
+                for layer, texture, weight in effects
+            ]
         )
         counts = sorted({0, min(1, len(effects)), len(effects)})
         # The very first option is always the dry control, even on pre-scored sources.
@@ -309,6 +317,8 @@ def rank(root, obs, brief="", coverage="full"):
         candidates=len(plans),
         music_coverage=coverage,
     )
+    if "short_form" in obs:
+        report["short_form"] = obs["short_form"]
     if arc:
         report["story"] = arc
         report["quiet_effects" if full else "original_only"] = [
