@@ -16,6 +16,7 @@ import {
 } from '../core/types.js';
 import { hasItalic, registerFonts, resolveFace, resolveFamily, type ResolvedFace } from './fonts.js';
 import { faceMetrics, measureEm } from './measure.js';
+import { CASCADE, composeCascade } from './lockup.js';
 import { bindsForward, clauseEnd, looksFrench, noBreakBetween, prepareTokens, type Token } from './text.js';
 import { clearRect, depthCandidate, fieldFromMattes, slideBlock, speakerFor, tuck, type PersonField, type Speaker, type TuckResult, type WordInk } from './depth.js';
 
@@ -937,6 +938,17 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   if (prep.units.length === 0) {
     return { group: { ...timing, words: [], bbox: { x: rx + rw / 2, y: ry + rh / 2, w: 0, h: 0 }, region }, tuck: null };
   }
+  const words: LaidOutWord[] = [];
+  const ink: WordInk[] = [];
+  let bbox: Box = { x: rx, y: ry, w: 0, h: 0 };
+  // A lockup look composes the phrase as one block; everything after (depth tuck, face and
+  // safe-area guards) treats its words like any others.
+  const locked = style.lockup ? lockupLayout(input, prep.units.map((u) => u.tok)) : null;
+  if (locked) {
+    words.push(...locked.words);
+    ink.push(...locked.ink);
+    bbox = locked.bbox;
+  } else {
   let chosen = chooseArrangement(prep.units, ctx, prep.ts, maxLines, keyOwnLine);
   const starts = style.phraseLines;
   if (starts && starts[0] === 0 && starts.length <= maxLines &&
@@ -960,8 +972,6 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
     return input.baseColor;
   };
 
-  const words: LaidOutWord[] = [];
-  const ink: WordInk[] = [];
   arr.lines.forEach((line, li) => {
     const lw = line.width * size;
     // A three-line statement can step from setup to emphasis to resolution,
@@ -1004,7 +1014,8 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
       x += (u.width + u.padX + (i + 1 < line.end ? arr.gaps[i]! : 0)) * size;
     }
   });
-  let bbox: Box = { x: round(bx), y: round(by), w: round(blockW), h: round(blockH) };
+  bbox = { x: round(bx), y: round(by), w: round(blockW), h: round(blockH) };
+  }
   let t: TuckResult | null = null;
   const needsSafety = options.selectiveDepth || !!input.safeBounds || (input.protectedFaces?.length ?? 0) > 0;
   const originalWords = needsSafety ? words.map((word) => ({ ...word })) : [];
@@ -1134,25 +1145,70 @@ function bodyLayout(input: GroupLayoutInput, region: Region, floor: number): Lai
 
 /** Glyph ink and leading letters of a word (px), for the depth tuck. */
 function wordInk(text: string, u: Variant, size: number): WordInk {
+  return inkOf(text, u.face, u.track, u.f * size, u.glyphAsc * size, u.glyphDesc * size);
+}
+
+/** The same for any face: `em` is the word's size in px, `track` its tracking in em. */
+function inkOf(text: string, face: ResolvedFace, track: number, em: number, asc: number, desc: number): WordInk {
   const g = Array.from(text);
-  const w = (n: number) => (n <= 0 ? 0 : (measureEm(u.face, g.slice(0, n).join('')).width + n * u.track) * u.f * size);
-  const wr = (n: number) => (n <= 0 ? 0 : (measureEm(u.face, g.slice(g.length - n).join('')).width + n * u.track) * u.f * size);
+  const w = (n: number) => (n <= 0 ? 0 : (measureEm(face, g.slice(0, n).join('')).width + n * track) * em);
+  const wr = (n: number) => (n <= 0 ? 0 : (measureEm(face, g.slice(g.length - n).join('')).width + n * track) * em);
   const isLetter = (c: string) => /[\p{L}\p{N}]/u.test(c);
   const first = Math.max(0, g.findIndex(isLetter));
   let last = g.length - 1;
   while (last > 0 && !isLetter(g[last]!)) last--;
   const tail = g.length - 1 - last;
-  const m = measureEm(u.face, text);
+  const m = measureEm(face, text);
   return {
-    asc: u.glyphAsc * size,
-    desc: u.glyphDesc * size,
-    left: m.inkLeft * u.f * size,
-    right: (m.inkRight + Math.max(0, g.length - 1) * u.track) * u.f * size,
+    asc,
+    desc,
+    left: m.inkLeft * em,
+    right: (m.inkRight + Math.max(0, g.length - 1) * track) * em,
     skipL: w(first),
     letterL: w(first + 1) - w(first),
     skipR: wr(tail),
     letterR: wr(tail + 1) - wr(tail),
   };
+}
+
+/** FNV-1a over the phrase: the same words always compose the same way for a given style seed. */
+function phraseSeed(seed: number, text: string): number {
+  let h = (0x811c9dc5 ^ seed) >>> 0;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return h;
+}
+
+/**
+ * Lay a group out as a lockup (style.lockup). Glue words are the 'minor' tier. A sentence stop or
+ * comma at the end of a word is dropped: a block is a composition, the break does that work.
+ */
+function lockupLayout(input: GroupLayoutInput, tokens: Token[]): { words: LaidOutWord[]; ink: WordInk[]; bbox: Box } | null {
+  const { region, video, style } = input;
+  if (tokens.length === 0) return null;
+  const short = Math.min(video.width, video.height);
+  const portrait = video.height > video.width;
+  const lock = composeCascade({
+    words: tokens.map((t) => ({ text: t.text.replace(/[.,;:]+(["”’»)]*)$/u, '$1') || t.text, tier: t.tier, startMs: t.startMs, endMs: t.endMs, small: t.tier === 'minor' })),
+    look: CASCADE,
+    box: { x: region.x * video.width, y: region.y * video.height, w: region.w * video.width, h: region.h * video.height },
+    align: region.align,
+    vAlign: region.vAlign,
+    maxEmPx: (portrait ? 0.27 : 0.17) * short * (style.scale ?? 1),
+    minEmPx: 0.03 * short,
+    seed: phraseSeed(style.seed ?? 0, tokens.map((t) => t.text).join(' ')),
+    color: style.colorOverride ?? input.baseColor,
+    accent: style.colorOverride || !style.accentKeyWords ? null : input.accentColor ?? null,
+  });
+  // The heavy words are the ones big enough to stay readable part-hidden by the speaker.
+  const biggest = Math.max(...lock.words.map((w) => w.fontSizePx));
+  const ink = lock.words.map((w) => {
+    const face: ResolvedFace = { family: w.fontFamily, weight: w.fontWeight, style: w.fontStyle };
+    const m = measureEm(face, w.text);
+    const heavy = w.fontFamily === CASCADE.heavy.family;
+    if (style.depth === 'always' || (style.depth === 'auto' && heavy && w.fontSizePx >= 0.6 * biggest)) w.depth = 'behind';
+    return inkOf(w.text, face, (w.letterSpacingPx ?? 0) / w.fontSizePx, w.fontSizePx, m.inkAscent * w.fontSizePx, m.inkDescent * w.fontSizePx);
+  });
+  return { words: lock.words, ink, bbox: lock.bbox };
 }
 
 /** The block box after a tuck: moved with the block, widened to a hanging line. */

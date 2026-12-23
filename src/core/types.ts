@@ -284,6 +284,11 @@ export interface StyleOptions {
   editorial?: 'compact' | 'display';
   /** Rhythm of a repeating clause or a compound expression, indexed by laid-out token. */
   phraseLines?: number[];
+  /**
+   * Compose each caption as one typographic block instead of lines of text (docs/lockups.md).
+   * 'cascade': heavy words sized by their width, small glue words in the gaps, staggered lines.
+   */
+  lockup?: 'cascade';
   /** Text behind the speaker. 'off' = never; 'auto' = big key words may tuck behind the person
    *  when the legibility guard passes; 'always' = any word may, still guarded. ['off'] */
   depth?: 'off' | 'auto' | 'always';

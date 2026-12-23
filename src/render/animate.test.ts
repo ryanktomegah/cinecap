@@ -14,8 +14,7 @@ import {
   LEAD_MS,
   typewriterRevealMs,
   wordAppearMs,
-  wordState,
-} from './animate.js';
+  wordState, LOCKUP_FADE_MS } from './animate.js';
 
 function word(over: Partial<LaidOutWord> = {}): LaidOutWord {
   return {
@@ -67,6 +66,18 @@ describe('wordState timing windows', () => {
       expect(wordState(style(a), w1, g, 5000).visible).toBe(false);
     });
   }
+
+  it('in a lockup, glue words cut on and heavy words fade in over about nine frames', () => {
+    const block: StyleOptions = { ...DEFAULT_STYLE, animation: 'fade', lockup: 'cascade', upcoming: 'hidden' };
+    const glue = word({ tier: 'minor', startMs: 1500, endMs: 1700, index: 1 });
+    const heavy = word({ tier: 'key', startMs: 1500, endMs: 1900, index: 1 });
+    const at = (w: LaidOutWord, ms: number) => wordState(block, w, group([w0, w], 1000, 3000), 1500 - LEAD_MS + ms).opacity;
+    expect(at(glue, 1)).toBe(1);
+    expect(at(heavy, 33)).toBeGreaterThan(0.15);
+    expect(at(heavy, 33)).toBeLessThan(0.3);
+    expect(at(heavy, 150)).toBeCloseTo(0.75, 1);
+    expect(at(heavy, LOCKUP_FADE_MS)).toBe(1);
+  });
 
   it('the lead never pulls a word before its group starts', () => {
     expect(wordAppearMs(w0, g)).toBe(1000);

@@ -109,6 +109,9 @@ const SLAM = {
 /** Ghost words carry at most this much of the entrance blur while waiting (soft, not smeared). */
 const GHOST_BLUR_EM = 0.02;
 
+/** Heavy words of a lockup fade in over this long. */
+export const LOCKUP_FADE_MS = 300;
+
 /** Styles whose exit is a plain fade (the reel's calm looks); the others also shrink and drift. */
 const FADE_ONLY_EXIT: ReadonlySet<AnimationStyle> = new Set(['float', 'slam', 'focus', 'press']);
 
@@ -283,6 +286,12 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
       break;
     }
     case 'fade': {
+      if (style.lockup) {
+        // Measured on composed blocks: glue words cut on, heavy words reach full ink in about nine
+        // frames at 30 fps along 1 − (1 − t)², in place.
+        s.opacity = tier === 'minor' ? 1 : quadOut(dt / LOCKUP_FADE_MS);
+        break;
+      }
       const remaining = Math.max(1, (group.animationEndMs ?? group.endMs) - appear);
       const duration = style.editorial ? Math.min(ENTER_MS.fade[tier], remaining * 0.45) : ENTER_MS.fade[tier];
       s.opacity = cubicOut(dt / duration);

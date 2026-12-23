@@ -381,7 +381,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     }
   }
   // The effect director picks which key words get which effect, now that the layout is final.
-  if (timeline.style.fxAuto) {
+  // Key-word effects assume a word on a line of text; a composed block has its own emphasis.
+  if (timeline.style.fxAuto && !timeline.style.lockup) {
     directEffects(timeline);
     const n = (fx: string) => timeline.groups.flatMap((g) => g.words).filter((w) => w.fx?.includes(fx as never)).length;
     log('effects', `${n('invert')} invert, ${n('bar')} bar, ${n('glitch')} glitch (mixed by meaning)`);

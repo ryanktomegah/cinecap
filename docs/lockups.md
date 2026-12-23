@@ -1,9 +1,9 @@
 # Lockups: a phrase set as one block
 
 A caption can be lines of running text, or it can be composed: a few words set as one
-typographic block, the way an editor sets a title. `src/layout/lockup.ts` composes blocks. It is
-pure geometry (words in, placed words out) and is not wired into `cinecap caption` yet; see
-"Status" below.
+typographic block, the way an editor sets a title. `src/layout/lockup.ts` composes blocks: pure
+geometry, words in, placed words out. A look turns it on with `style.lockup`; the first one is
+the `cascade` preset (`cinecap caption in.mp4 -p cascade`).
 
 ## What was measured
 
@@ -51,9 +51,27 @@ The first lockup, `composeCascade`, is the cascading stack:
 
 The same phrase with a different seed gives a different, equally valid arrangement.
 
+## In the pipeline
+
+`style.lockup: 'cascade'` makes `layoutGroup` call the composer instead of the line breaker.
+Everything after that is shared with the other looks: the depth tuck, the face guard, the safe
+area and the renderer.
+
+- **Glue words** are the `minor` tier that emphasis already assigns (function words).
+- **Stops** (`. , ; :`) at the end of a word are dropped; `?` and `!` stay.
+- **Colour:** the payoff word takes the accent picked from the footage (`--accent` overrides).
+- **Behind the speaker:** with `depth: 'auto'` the heavy words at least 0.6 × the block's biggest
+  may be drawn behind the person, guarded frame by frame like any other look.
+- **Motion** (`animation: 'fade'`): glue words cut on; heavy words fade in place over 300 ms
+  along 1 − (1 − t)². Earlier words stay while later ones arrive.
+- **Seed:** a hash of `style.seed` and the phrase, so a phrase always composes the same way and
+  `--seed` gives another take.
+- **Phrases:** the preset groups 3 to 6 words. Key-word effects (`--fx`) are off in a lockup.
+
 ## Status
 
-Built and tested: the composer (`src/layout/lockup.test.ts`). Proven by hand on one clip through
-the real renderer. Not built yet: choosing when a caption is composed and when it rests, phrase
-breaks that suit blocks, colour from the picture, role-based entrances, legibility on bright
-backgrounds, and the other lockups (hero word with tucked lines, alternating two-face stack).
+Built: the composer, the `cascade` look, its motion and depth. Checked on a landscape clip (words
+passing behind the speaker) and a portrait clip. Not built yet: choosing when a caption is
+composed and when it rests (every caption is a block today), colour per block from the picture
+behind it, legibility on bright backgrounds, and the other lockups (hero word with tucked lines,
+alternating two-face stack).

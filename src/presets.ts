@@ -174,6 +174,21 @@ export const PRESETS: Record<string, Preset> = {
       depth: 'auto',
     },
   },
+  cascade: {
+    description: 'Cascading stack: each phrase composed as one block. Heavy italic words sized by their width, small serif words in the gaps, one accent word from the footage; big words can pass behind the speaker.',
+    style: {
+      lockup: 'cascade',
+      font1: 'Inter',
+      font2: 'Besley',
+      animation: 'fade',
+      upcoming: 'hidden',
+      accentKeyWords: true,
+      keyDecoration: 'none',
+      depth: 'auto',
+      shadow: { enabled: true, color: '#000000', blur: 16, opacity: 0.45 },
+    },
+    grouping: { minWords: 3, maxWords: 6, maxChars: 44, maxKeyWords: 1, maxGroupMs: 3600 },
+  },
   karaoke: {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',
     style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06, depth: 'auto', lineHeight: 1.3 },

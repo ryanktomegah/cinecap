@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### New
+- **`cascade`: a look that composes each phrase as one block** (`-p cascade`). Heavy italic words
+  are sized by their width, so a short word is set huge and a long one smaller; small serif words
+  sit in the gaps; lines interlock and step sideways; one word takes the accent colour from the
+  footage. Glue words cut on and heavy words fade in as they are spoken. Big words can pass behind
+  the speaker like in the other looks. The rules were measured on professionally edited short-form
+  videos (docs/lockups.md). `--seed` gives another arrangement of the same phrases.
+- **Speech is heard right more often.** The default model is now whisper `large-v3-turbo`
+  (quantized, 574 MB: about the size of `small`, faster than it on Apple Silicon and far better
+  at hearing words). The text is decoded on its own and the words timed separately, which fixed
+  misheard phrases and missing punctuation; long recordings are cut at pauses first. `-m small`
+  keeps the lighter model for slow CPU-only machines.
 - **An editor mixes the effects (`--fx auto`, the default).** One look per video; the accents
   are chosen by what each caption is doing: a punchline inverts, a number gets a bar, a question
   glitches, an ordinary sentence that lands hard may get a bar or a glitch, asides get nothing.

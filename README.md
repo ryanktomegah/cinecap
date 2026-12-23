@@ -118,6 +118,7 @@ cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
 | `documentary` | Montserrat, mixed sizes, key words in the accent colour | auto |
 | `film` | Serif italic key words that settle in from a soft blur | auto |
 | `punch` | Condensed capitals, key words in the accent colour | auto |
+| `cascade` | Each phrase composed as one block: heavy italic words sized by their width, small serif words in the gaps, one word in the accent colour, big words fading in as spoken | auto |
 | `karaoke` | Whole caption shown, the spoken word lit in an accent box (white box with dark text when the word itself is in the accent colour) | auto |
 
 The accent colour is picked from the footage (its strongest colour, lightened); `--accent` sets your own.
