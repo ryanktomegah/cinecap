@@ -1202,7 +1202,7 @@ function lockupLayout(input: GroupLayoutInput, tokens: Token[]): { words: LaidOu
     box: { x: region.x * video.width, y: region.y * video.height, w: region.w * video.width, h: region.h * video.height },
     align: region.align,
     vAlign: region.vAlign,
-    maxEmPx: (portrait ? 0.27 : 0.17) * short * (style.scale ?? 1),
+    maxEmPx: (portrait ? 0.3 : 0.21) * short * (style.scale ?? 1),
     minEmPx: 0.03 * short,
     smallEmPx: baseSizePx(video, style),
     seed: phraseSeed(style.seed ?? 0, tokens.map((t) => t.text).join(' ')),

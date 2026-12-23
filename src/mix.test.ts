@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Word } from './core/types.js';
-import { PASSAGE, TURN, directMix, directTurns, planPassages, type Passage } from './mix.js';
+import { PASSAGE, TURN, directMix, directTurns, openingLook, planPassages, type Passage } from './mix.js';
 import { PRESETS } from './presets.js';
 
 /** Sentences of `n` words at `gapMs` a word; a 600 ms pause after each. */
@@ -151,5 +151,32 @@ describe('mixing at the pace of attention', () => {
     const shape = (seed: number) => directTurns(words, duration, looks, 'en', seed).map((t) => `${t.look}${t.fromMs}`).join(',');
     expect(shape(0)).toBe(shape(0));
     expect(shape(0)).not.toBe(shape(3));
+  });
+});
+
+describe('how a mix opens', () => {
+  const words = speech(Array.from({ length: 20 }, (_, i) => [6 + ((i * 5) % 8), 300] as [number, number]));
+  const duration = words[words.length - 1]!.endMs + 500;
+
+  it('opens with hero when hero is in the mix, whatever the first words are', () => {
+    expect(directTurns(words, duration, ['karaoke', 'film', 'cascade', 'hero', 'headline'])[0]!.look).toBe('hero');
+    expect(directTurns(words, duration, ['karaoke', 'film', 'cascade', 'hero', 'headline'], 'en', 5)[0]!.look).toBe('hero');
+  });
+
+  it('opens with cascade when there is no hero', () => {
+    expect(directTurns(words, duration, ['karaoke', 'film', 'cascade', 'headline'])[0]!.look).toBe('cascade');
+  });
+
+  it('never opens with karaoke, unless that is asked for', () => {
+    for (const seed of [0, 1, 2, 3, 4]) expect(directTurns(words, duration, ['karaoke', 'film', 'headline'], 'en', seed)[0]!.look).not.toBe('karaoke');
+    expect(directTurns(words, duration, ['karaoke', 'film', 'hero'], 'en', 0, 'karaoke')[0]!.look).toBe('karaoke');
+    expect(directTurns(words, duration, ['karaoke'])[0]!.look).toBe('karaoke'); // nothing else to open with
+  });
+
+  it('holds for the calm pace too, and refuses an opener that is not in the mix', () => {
+    const passages = planPassages(words, duration);
+    expect(directMix(passages, ['karaoke', 'film', 'hero', 'headline'])[0]!.look).toBe('hero');
+    expect(openingLook(['film', 'headline'])).toBeNull();
+    expect(() => openingLook(['film', 'headline'], 'hero')).toThrow(/not one of the looks/);
   });
 });

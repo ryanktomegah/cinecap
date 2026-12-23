@@ -75,6 +75,16 @@ rises as it is spoken.
 condensed face at a little over twice their size, rows nearly touching. The key word takes the
 accent picked from the footage. Motion is the existing `slide`.
 
+## Room
+
+The free strip beside a speaker is narrow (about a third of a 16:9 frame), and type fitted into it
+comes out small. For block looks and mixes the region reaches toward the speaker by up to 34 % of
+its width, stopping 3 % of the frame short of the nearest face (`roomyRegion`), and the largest
+meaning word may be 21 % of the frame's short side in 16:9 (30 % in 9:16). Big words that then
+overlap the person pass behind. Each caption is laid out both ways and keeps the wider region only
+when its type really comes out larger: near a face the guard can otherwise shrink it. Centred
+regions (above or below the head) are unchanged.
+
 ## Ink
 
 Block looks carry no outline, so the picture behind them decides their ink
@@ -154,6 +164,12 @@ The look changes every caption or two (`directTurns` in `src/mix.ts`).
 On a 2 min 41 s interview with five looks this gave 55 turns: hero, film and headline 12 each
 (median 2.2 to 2.6 s on screen), karaoke 10 (4.4 s), cascade 9 (2.5 s). Each cascade block was on
 screen 2.2 s at the median and stayed 0.4 s after its last word; rendered in one pass in 84 s.
+
+**Opening.** A mix opens with the look whose preset ranks highest as an opener (`opens`): hero,
+then cascade. Karaoke never opens unless it is asked for (`--open karaoke`), or is the only look.
+
+**Size.** In a mix, line looks are set 1.18 times larger (`MIX_LINE_SCALE`), to hold their own
+beside the blocks.
 
 ### Calm pace
 

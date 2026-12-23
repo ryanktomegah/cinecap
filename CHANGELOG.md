@@ -8,7 +8,8 @@
   a question, a short statement) and takes the look that suits it, judged against the rest of the
   same speaker. Looks that need time get it: a cascade turn is one whole block of 4 to 8 words
   that ends where the speaker pauses, so it is seen finished; karaoke gets 3 to 4.8 s. A home look returns between the others, time on screen is
-  shared, and no look plays twice in a row. It is one edit rendered in one pass: `--timeline`
+  shared, and no look plays twice in a row. A mix opens with hero, or cascade when hero is not in
+  it; karaoke never opens unless `--open karaoke` asks for it. It is one edit rendered in one pass: `--timeline`
   saves it. `--looks a,b,c` names the looks, `--count 3` lets cinecap choose, `--pace calm`
   changes look every 4 to 11 s instead, `--json` prints the plan.
 - **`cinecap looks`: see every look on your own video.** One image with each look drawn on the
@@ -34,6 +35,9 @@
   soft blur.
 - **`poster`: a fourth block look** (`-p poster`). Thin white linking words against one heavy
   condensed word in the accent colour from the footage; words slide into place.
+- **Block looks and mixes take more room.** The caption area reaches toward the speaker, stopping
+  short of the face, and the largest word may be a quarter bigger; big words that overlap the
+  person pass behind. A caption keeps the wider area only when it really comes out larger.
 - **Block looks read on bright backgrounds.** cinecap samples the picture behind each caption:
   on a light surface white words turn dark and the accent word deepens; where a caption crosses
   an edge between light and dark, each word takes the ink that reads where it sits.

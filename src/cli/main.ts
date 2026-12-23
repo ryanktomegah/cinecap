@@ -388,17 +388,18 @@ program
   .option('--seed <n>', 'another take: different passage lengths and block arrangements', num(0, 1e9))
   .addOption(new Option('--pace <pace>', 'attention: the look changes every caption or two (1.5 to 3.5 s, longer for looks that need it); calm: passages of 4 to 11 s').choices(['attention', 'calm']).default('attention'))
   .option('--timeline <file>', 'also write the timeline JSON: the mix is one edit, editable and replayable with cinecap render')
+  .option('--open <look>', 'the look that opens the video (default: hero, else cascade; karaoke never opens unless named here)')
   .option('-t, --transcript <file>', 'use an existing transcript instead of transcribing')
   .option('-m, --model <name>', 'speech model (see caption --help)', 'auto')
   .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
   .option('--vocab <words>', VOCAB_HELP)
   .option('--json', 'print the plan (which look plays when, and why) as JSON')
-  .action(async (input: string, o: { output?: string; looks?: string; count?: number; seed?: number; pace?: 'attention' | 'calm'; timeline?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
+  .action(async (input: string, o: { output?: string; looks?: string; count?: number; seed?: number; pace?: 'attention' | 'calm'; timeline?: string; open?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
     const inPath = resolve(input);
     const output = resolve(o.output ?? inPath.replace(/\.[^./\\]+$/, '') + '.mix.mp4');
     const looks = o.looks ? o.looks.split(',').map((x) => x.trim()).filter(Boolean) : o.count ?? 3;
     const result = await mixVideo({
-      input: inPath, output, looks, seed: o.seed, pace: o.pace, timelineOut: o.timeline ? resolve(o.timeline) : undefined,
+      input: inPath, output, looks, seed: o.seed, pace: o.pace, open: o.open, timelineOut: o.timeline ? resolve(o.timeline) : undefined,
       transcript: o.transcript ? resolve(o.transcript) : undefined, model: o.model, language: o.language, vocab: o.vocab,
       log: (stage, detail) => { if (!o.json) process.stderr.write(`• ${stage}  ${detail ?? ''}\n`); },
     });

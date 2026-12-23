@@ -33,10 +33,13 @@ import { analyzeScene, AVOID_ALL, planCaptionPlacement, computeMattes, openMatte
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 import { directEffects } from './render/fx-director.js';
 import { sampleBackdrop } from './render/backdrop.js';
-import { adaptInk, blockInk, composeVisual, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
+import { adaptInk, blockInk, composeVisual, roomyRegion, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
 import { selectDirection } from './visual/direction.js';
 import { scoreRhythm } from './visual/rhythm.js';
 import { readStory } from './visual/story.js';
+
+/** In a mix, line looks are set this much larger, to hold their own beside the block looks. */
+export const MIX_LINE_SCALE = 1.18;
 
 export interface LlmConfig {
   provider: 'openai' | 'anthropic';
@@ -323,7 +326,9 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
       const carries = g.words.some((w) => w.tier !== 'minor') && g.endMs - g.startMs >= 450;
       if (p.style.lockup && p.rest && !carries) return mergePartial(whole, p.rest, job.style, { lockup: 'none' });
       const t = p.style.director === 'on' && g.treatment ? p.treatments?.[g.treatment] : undefined;
-      return mergePartial(whole, t, job.style);
+      // Beside composed blocks a line look set at its usual size reads as small: in a mix it is set larger.
+      const larger = p.style.lockup ? undefined : { scale: (p.style.scale ?? 1) * MIX_LINE_SCALE };
+      return mergePartial(whole, t, larger, job.style);
     }
     if (rhythm?.[i]!.weight === 'rest') return mergePartial(preset.rest, job.style, { lockup: 'none' });
     const t = directed && g.treatment ? preset.treatments![g.treatment] : undefined;
@@ -347,7 +352,11 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   });
   const visualGroups = placements.map((p) => p.group);
   const editorial = visual && !job.preset && style.position === 'auto';
-  const regions = placements.map((p) => editorial ? editorialRegion(p.region, scene) : p.region);
+  // Block looks and mixes take more room: the region reaches toward the speaker (big words may
+  // pass behind), never closer to a face than a small gap.
+  const roomy = (composed || !!mix) && style.position === 'auto';
+  const regions = placements.map((p) => editorial ? editorialRegion(p.region, scene)
+    : roomy ? roomyRegion(p.region, p.faces) : p.region);
   const choices = plan && placements.map((p, i) => composeVisual(plan[p.sourceIndex]!, regions[i]!, scene, !!job.preset, direction));
   const layoutOpts = {
     language: transcript.language,
@@ -363,6 +372,21 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     selectiveDepth: true,
   };
   let timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
+  if (roomy) {
+    // More room must mean bigger type. Near a face the wider region can trip the face guard and
+    // come out smaller, or empty: those captions keep the region they had.
+    const narrow = layoutGroups(visualGroups, placements.map((p) => p.region), scene, style, layoutOpts);
+    const biggest = (g: Timeline['groups'][number]) => g.words.reduce((m, w) => Math.max(m, w.fontSizePx), 0);
+    let kept = 0;
+    timeline.groups.forEach((g, i) => {
+      if (biggest(g) < biggest(narrow.groups[i]!) * 1.02) {
+        regions[i] = placements[i]!.region;
+        kept++;
+      }
+    });
+    if (kept) timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
+    log('room', `${timeline.groups.length - kept} of ${timeline.groups.length} captions reach toward the speaker for more room`);
+  }
   // Reconsider the hierarchy using the actual chest band selected by layout. Keep
   // both passes behind the same face and safe-area checks and compare measured type.
   if (choices && plan) {

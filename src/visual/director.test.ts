@@ -6,7 +6,7 @@ import { layoutGroups } from '../layout/engine.js';
 import { mergeStyle } from '../pipeline.js';
 import { directEffects } from '../render/fx-director.js';
 import { groupStyle, wordState } from '../render/animate.js';
-import { adaptInk, blockInk, composeVisual, editorialRegion, interviewLight, planVisual } from './director.js';
+import { adaptInk, blockInk, roomyRegion, ROOM, composeVisual, editorialRegion, interviewLight, planVisual } from './director.js';
 import type { LaidOutGroup, LaidOutWord } from '../core/types.js';
 import { passages, type Passage } from './story.js';
 
@@ -196,5 +196,30 @@ describe('block ink', () => {
     expect(out.words[1]!.color).toBe('#FDC773');
     expect(out.words[2]!.color).toBe('#FFFFFF');
     expect(out.style?.shadow?.enabled).toBe(true);
+  });
+});
+
+describe('more room beside the speaker', () => {
+  const face = { x: 0.55, y: 0.2, w: 0.14, h: 0.3 };
+  it('reaches toward the speaker and stops short of the face', () => {
+    const r: Region = { x: 0.05, y: 0.15, w: 0.3, h: 0.7, align: 'right', vAlign: 'middle' };
+    const out = roomyRegion(r, [face]);
+    expect(out.x).toBe(0.05);
+    expect(out.w).toBeCloseTo(0.3 * (1 + ROOM.grow), 5); // 0.402: still clear of the face at 0.55
+    const near = roomyRegion({ ...r, w: 0.45 }, [face]);
+    expect(near.x + near.w).toBeCloseTo(face.x - ROOM.faceGap, 5);
+  });
+  it('grows to the left when the speaker is on the left', () => {
+    const r: Region = { x: 0.6, y: 0.15, w: 0.3, h: 0.7, align: 'left', vAlign: 'middle' };
+    const out = roomyRegion(r, [{ x: 0.2, y: 0.2, w: 0.14, h: 0.3 }]);
+    expect(out.x).toBeLessThan(0.6);
+    expect(out.x + out.w).toBeCloseTo(0.9, 5);
+    expect(out.x).toBeGreaterThanOrEqual(0.34 + ROOM.faceGap - 1e-9);
+  });
+  it('leaves centred regions, and regions with no face to reach for, alone', () => {
+    const centred: Region = { x: 0.1, y: 0.05, w: 0.8, h: 0.2, align: 'center', vAlign: 'top' };
+    expect(roomyRegion(centred, [face])).toBe(centred);
+    const side: Region = { x: 0.05, y: 0.15, w: 0.3, h: 0.7, align: 'right', vAlign: 'middle' };
+    expect(roomyRegion(side, [])).toBe(side);
   });
 });

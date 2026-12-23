@@ -105,7 +105,7 @@ export function planPassages(words: Word[], durationMs: number, seed = 0): Passa
  * look (the one nearest the middle) returns between the others; no look plays twice in a row;
  * a look that fell out of the plan is given the passage it suits best.
  */
-export function directMix(passages: Passage[], looks: string[]): MixChoice[] {
+export function directMix(passages: Passage[], looks: string[], open?: string): MixChoice[] {
   for (const n of looks) if (!PRESETS[n]) throw new Error(`Unknown look "${n}". Known: ${Object.keys(PRESETS).join(', ')}`);
   if (looks.length === 0 || passages.length === 0) return [];
   // Both sides are ranked, not taken at face value: a calm speaker still has loudest passages,
@@ -141,8 +141,10 @@ export function directMix(passages: Passage[], looks: string[]): MixChoice[] {
   passages.forEach((p, i) => {
     const prev = out[i - 1]?.look;
     let best: { n: string; cost: number; why: string } | null = null;
+    const opener = i === 0 ? openingLook(looks, open) : null;
     for (const n of looks) {
       if (n === prev && looks.length > 1) continue;
+      if (i === 0 && looks.length > 1 && (opener ? n !== opener : (PRESETS[n]!.opens ?? 0) < 0 && looks.some((m) => (PRESETS[m]!.opens ?? 0) >= 0))) continue;
       const f = fit(n, p, i);
       // spread the looks: one used more than its share waits
       const cost = f.cost + 0.14 * (uses.get(n)! - Math.min(...uses.values())) + (out[i - 2]?.look === n && n !== home ? 0.1 : 0);
@@ -211,7 +213,7 @@ function read(ws: Word[]): { rate: number; number: boolean; question: boolean; p
  * needs to play out: 1.5 to 3.5 s for most, longer for a look whose preset says so (`turn`).
  * A look that wants to end on a pause is stretched or shortened to the nearest one in its range.
  */
-export function directTurns(words: Word[], durationMs: number, looks: string[], language = 'en', seed = 0): Turn[] {
+export function directTurns(words: Word[], durationMs: number, looks: string[], language = 'en', seed = 0, open?: string): Turn[] {
   for (const n of looks) if (!PRESETS[n]) throw new Error(`Unknown look "${n}". Known: ${Object.keys(PRESETS).join(', ')}`);
   if (words.length === 0 || looks.length === 0) return [];
   const pages = groupWords(words, { minWords: 2, maxWords: 5, maxChars: 30, language });
@@ -271,8 +273,11 @@ export function directTurns(words: Word[], durationMs: number, looks: string[], 
   while (i < beats.length) {
     const prev = out[out.length - 1]?.look;
     let best: { n: string; to: number; cost: number; why: string } | null = null;
+    const opener = out.length === 0 ? openingLook(looks, open) : null;
     for (const n of looks) {
       if (n === prev && looks.length > 1) continue;
+      // the opening: the look named for it; failing that, never one that is barred from opening
+      if (out.length === 0 && looks.length > 1 && (opener ? n !== opener : (PRESETS[n]!.opens ?? 0) < 0 && looks.some((m) => (PRESETS[m]!.opens ?? 0) >= 0))) continue;
       const got = take(n, i, out.length);
       if (!got) continue;
       const look = PRESETS[n]!;
@@ -299,6 +304,7 @@ export function directTurns(words: Word[], durationMs: number, looks: string[], 
       cost += 0.16 * ((shown.get(n)! - Math.min(...shown.values())) / 3000) + (out[out.length - 2]?.look === n && n !== home ? 0.12 : 0);
       // a little chance, fixed by the seed: close calls fall differently in another take
       cost += 0.08 * hash01(seed * 7919 + out.length * 104729 + looks.indexOf(n) * 31);
+      if (out.length === 0 && opener === n) why.unshift('opens the video');
       const reason = why.length ? why.join(', ') : level >= 0.66 ? 'a lively moment' : level <= 0.33 ? 'a quiet moment' : 'steady speech';
       if (!best || cost < best.cost) best = { n, to: got.to, cost, why: reason };
     }
@@ -321,6 +327,20 @@ export function directTurns(words: Word[], durationMs: number, looks: string[], 
   return out;
 }
 
+/**
+ * The look that opens a mix: the one asked for, else the highest-ranked opener among the chosen
+ * looks (hero, then cascade), else any look that is not barred from opening.
+ */
+export function openingLook(looks: string[], asked?: string): string | null {
+  if (asked) {
+    if (!looks.includes(asked)) throw new Error(`The opening look "${asked}" is not one of the looks in the mix (${looks.join(', ')}).`);
+    return asked;
+  }
+  const ranked = looks.filter((n) => (PRESETS[n]?.opens ?? 0) > 0).sort((a, b) => PRESETS[b]!.opens! - PRESETS[a]!.opens!);
+  if (ranked.length) return ranked[0]!;
+  return null;
+}
+
 /** Looks the director reaches for when it is only told how many: a steady one, then range. */
 export const MIX_ORDER = ['headline', 'hero', 'cascade', 'karaoke', 'film', 'editorial', 'poster', 'float', 'documentary', 'punch', 'stack', 'glow', 'minimal'];
 
@@ -339,6 +359,8 @@ export interface MixJob {
    * that need it. 'calm': passages of 4 to 11 s.
    */
   pace?: 'attention' | 'calm';
+  /** The look that opens the video. Default: hero, else cascade; never karaoke unless named here. */
+  open?: string;
   /** Also write the timeline here: the mix is one edit, editable and replayable. */
   timelineOut?: string;
   log?: CaptionJob['log'];
@@ -353,8 +375,8 @@ export async function mixVideo(job: MixJob): Promise<{ output: string; looks: st
   const durationMs = probe?.scene.video.durationMs ?? transcript.words[transcript.words.length - 1]!.endMs + 600;
   const words = transcript.words.filter((w) => w.startMs < durationMs);
   const plan: Turn[] = job.pace === 'calm'
-    ? directMix(planPassages(words, durationMs, job.seed ?? 0), looks).map((c) => ({ fromMs: c.fromMs, toMs: c.toMs, look: c.look, words: c.words, why: c.why }))
-    : directTurns(words, durationMs, looks, transcript.language, job.seed ?? 0);
+    ? directMix(planPassages(words, durationMs, job.seed ?? 0), looks, job.open).map((c) => ({ fromMs: c.fromMs, toMs: c.toMs, look: c.look, words: c.words, why: c.why }))
+    : directTurns(words, durationMs, looks, transcript.language, job.seed ?? 0, job.open);
   const count = new Map<string, number>();
   for (const t of plan) count.set(t.look, (count.get(t.look) ?? 0) + 1);
   job.log?.('mix', `${plan.length} turns: ${[...count].map(([n, c]) => `${n} ${c}`).join(', ')}`);

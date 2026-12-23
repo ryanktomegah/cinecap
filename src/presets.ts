@@ -13,6 +13,11 @@ export interface Preset {
    * one caption (a block is one composition; two short ones in a row cut each other off).
    */
   turn?: { minMs: number; maxMs: number; minWords?: number; maxWords?: number; endOnPause?: boolean; whole?: boolean };
+  /**
+   * Opening a mix: the highest rank among the chosen looks takes the first turn; a negative rank
+   * never opens unless it is asked for. Unranked looks open only when no ranked one is chosen.
+   */
+  opens?: number;
   /** What it is good at, for the mixing director. */
   suits?: Array<'number' | 'fast' | 'question' | 'calm' | 'statement'>;
   /** Applied on every frame shape. */
@@ -217,6 +222,7 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Cascading stack: each phrase composed as one block. Heavy italic words sized by their width, small serif words in the gaps, one accent word from the footage; big words can pass behind the speaker.',
     use: 'Motivational clips, punchy interviews, quotes',
     energy: 0.75,
+    opens: 1,
     // One block, built word by word (1.1 to 2.6 s of speech), then held through the speaker's pause.
     turn: { minMs: 1300, maxMs: 2900, minWords: 4, maxWords: 8, endOnPause: true, whole: true },
     suits: ['statement'],
@@ -282,6 +288,7 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Hero word: one bold white sans; in each composed caption a single word is two to three times bigger and the others are tiny lines stepped against it. Words rise in from a soft blur. Big words can pass behind the speaker.',
     use: 'Clean modern podcasts and explainers',
     energy: 0.7,
+    opens: 2,
     suits: ['number', 'statement'],
     style: {
       lockup: 'hero',
@@ -342,6 +349,7 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',
     use: 'Following every word as it is said',
     energy: 0.6,
+    opens: -1,
     turn: { minMs: 3000, maxMs: 4800, minWords: 6 },
     suits: ['fast'],
     style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06, depth: 'auto', lineHeight: 1.3 },

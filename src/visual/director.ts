@@ -266,3 +266,28 @@ export function blockInk(g: LaidOutGroup, backdrop: Backdrop): LaidOutGroup {
     }),
   };
 }
+
+/** How far a side region may reach toward the speaker, as a share of its width, and the air kept from the face. */
+export const ROOM = { grow: 0.34, faceGap: 0.03 };
+
+/**
+ * More room for a caption beside the speaker. The free strip next to a person is narrow, and type
+ * fitted into it comes out small; edited videos let a block reach toward the speaker, over the
+ * shoulder, with its big words passing behind. The region grows on the speaker's side by up to
+ * ROOM.grow of its width and stops ROOM.faceGap short of the nearest face. Centred regions (above
+ * or below the head) are left alone.
+ */
+export function roomyRegion(r: Region, faces: Array<{ x: number; y: number; w: number; h: number }>): Region {
+  if (r.align === 'center' || faces.length === 0) return r;
+  if (r.align === 'right') {
+    // the block is anchored to its right edge: the speaker is on that side
+    const beyond = faces.filter((f) => f.x + f.w / 2 > r.x + r.w).map((f) => f.x);
+    if (beyond.length === 0) return r;
+    const right = Math.min(r.x + r.w * (1 + ROOM.grow), Math.min(...beyond) - ROOM.faceGap, 0.97);
+    return right > r.x + r.w ? { ...r, w: right - r.x } : r;
+  }
+  const beyond = faces.filter((f) => f.x + f.w / 2 < r.x).map((f) => f.x + f.w);
+  if (beyond.length === 0) return r;
+  const left = Math.max(r.x - r.w * ROOM.grow, Math.max(...beyond) + ROOM.faceGap, 0.03);
+  return left < r.x ? { ...r, x: left, w: r.x + r.w - left } : r;
+}
