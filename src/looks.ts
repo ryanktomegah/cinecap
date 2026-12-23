@@ -182,7 +182,7 @@ function bundledSound(name: string): string | null {
   return null;
 }
 
-function capture(cmd: string, args: string[]): Promise<Buffer> {
+export function capture(cmd: string, args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];
@@ -249,7 +249,7 @@ export function planSections(words: Word[], durationMs: number, count: number): 
   return cuts;
 }
 
-function ffmpeg(args: string[]): Promise<void> {
+export function ffmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';

@@ -112,6 +112,8 @@ Not sure which look fits? `cinecap looks talk.mp4` draws every look on a frame o
 numbered, in one image (`talk.looks.jpg`). `cinecap looks talk.mp4 --reel` makes a video instead:
 the whole recording, a different look in each section, each announced by a title card and a
 sound (`--title-sound <file>` or `none`), then named in the corner.
+`cinecap mix talk.mp4 --looks hero,cascade,headline` weaves a few looks through one video: each
+passage takes the look that suits it, and they come and go (`--count 3` lets cinecap pick them).
 `cinecap presets` lists them with what each suits;
 `--json` on either gives the list to a script or an assistant.
 

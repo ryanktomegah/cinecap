@@ -4,6 +4,10 @@ export interface Preset {
   description: string;
   /** The kind of video it suits, in a few words: what an assistant tells a person choosing. */
   use: string;
+  /** How loud the look is, 0 (quiet) to 1 (loud): the mixing director matches it to a passage. */
+  energy: number;
+  /** What it is good at, for the mixing director. */
+  suits?: Array<'number' | 'fast' | 'question' | 'calm' | 'statement'>;
   /** Applied on every frame shape. */
   style: Partial<StyleOptions>;
   /** Extra settings for tall (9:16) and wide (16:9) video. Applied after `style`. */
@@ -42,6 +46,7 @@ export const PRESETS: Record<string, Preset> = {
   headline: {
     description: 'Bold sans block beside the face; key words in serif italic or heavy + hand-drawn underline.',
     use: 'Interviews and podcasts',
+    energy: 0.5,
     style: {
       ...CINEMATIC,
       font2: 'Instrument Serif',
@@ -69,6 +74,8 @@ export const PRESETS: Record<string, Preset> = {
   float: {
     description: 'Light sans beside the face; the key word floats in large and bold on its own line.',
     use: 'Calm, premium talks',
+    energy: 0.3,
+    suits: ['calm'],
     style: {
       ...CINEMATIC,
       typeScale: { minor: { size: 1, weight: 400 }, normal: { size: 1, weight: 400 }, key: { size: 2.6, weight: 700 } },
@@ -92,6 +99,7 @@ export const PRESETS: Record<string, Preset> = {
   glow: {
     description: 'Small sans with words lit as spoken; the key word in serif italic inside a glowing box.',
     use: 'Upbeat, friendly content',
+    energy: 0.6,
     style: {
       ...CINEMATIC,
       font2: 'Instrument Serif',
@@ -120,6 +128,8 @@ export const PRESETS: Record<string, Preset> = {
   stack: {
     description: 'Kinetic stack: small bold lines and one huge upper-case key word with an underline.',
     use: 'Reels and shorts',
+    energy: 0.8,
+    suits: ['statement'],
     style: {
       ...CINEMATIC,
       typeScale: { minor: { size: 0.8, weight: 700 }, normal: { size: 0.8, weight: 700 }, key: { size: 3.0, weight: 900 } },
@@ -144,6 +154,8 @@ export const PRESETS: Record<string, Preset> = {
   minimal: {
     description: 'Quiet regular-weight sans, upcoming words dim, the key word in bold.',
     use: 'Quiet or serious content',
+    energy: 0.15,
+    suits: ['calm'],
     style: {
       ...CINEMATIC,
       typeScale: { minor: { size: 1, weight: 400 }, normal: { size: 1, weight: 400 }, key: { size: 1, weight: 700 } },
@@ -170,16 +182,21 @@ export const PRESETS: Record<string, Preset> = {
   documentary: {
     description: 'Montserrat, mixed sizes, words pop in as spoken, accent colour from the footage.',
     use: 'Documentaries and explainers',
+    energy: 0.5,
     style: { font1: 'Montserrat', font2: null, animation: 'pop', minText: 0.06, depth: 'auto' },
   },
   film: {
     description: 'Serif italic key words that settle in from a soft blur, like a film title.',
     use: 'Stories with a cinematic feel',
+    energy: 0.25,
+    suits: ['calm', 'question'],
     style: { font1: 'Montserrat', font2: 'Playfair Display', animation: 'cinematic', minText: 0.06, depth: 'auto' },
   },
   punch: {
     description: 'Condensed capitals; loud short-form energy.',
     use: 'Loud, fast short-form',
+    energy: 0.9,
+    suits: ['fast', 'statement'],
     style: {
       font1: 'Anton',
       font2: null,
@@ -192,6 +209,8 @@ export const PRESETS: Record<string, Preset> = {
   cascade: {
     description: 'Cascading stack: each phrase composed as one block. Heavy italic words sized by their width, small serif words in the gaps, one accent word from the footage; big words can pass behind the speaker.',
     use: 'Motivational clips, punchy interviews, quotes',
+    energy: 0.75,
+    suits: ['statement'],
     style: {
       lockup: 'cascade',
       font1: 'Inter',
@@ -220,6 +239,8 @@ export const PRESETS: Record<string, Preset> = {
   editorial: {
     description: 'Editorial stack: linking words in a bold sans, meaning words in a large serif italic, one of them red; the whole block fades up together. Big words can pass behind the speaker.',
     use: 'Thoughtful interviews, advice, founder talk',
+    energy: 0.45,
+    suits: ['question', 'calm'],
     style: {
       lockup: 'editorial',
       lockupMotion: 'block',
@@ -250,6 +271,8 @@ export const PRESETS: Record<string, Preset> = {
   hero: {
     description: 'Hero word: one bold white sans; in each composed caption a single word is two to three times bigger and the others are tiny lines stepped against it. Words rise in from a soft blur. Big words can pass behind the speaker.',
     use: 'Clean modern podcasts and explainers',
+    energy: 0.7,
+    suits: ['number', 'statement'],
     style: {
       lockup: 'hero',
       font1: 'Inter',
@@ -277,6 +300,8 @@ export const PRESETS: Record<string, Preset> = {
   poster: {
     description: 'Poster: thin white linking words against one heavy condensed word in the accent colour from the footage; words slide into place. Big words can pass behind the speaker.',
     use: 'Talks, keynotes, bold statements',
+    energy: 0.8,
+    suits: ['statement'],
     style: {
       lockup: 'poster',
       font1: 'Inter',
@@ -305,6 +330,8 @@ export const PRESETS: Record<string, Preset> = {
   karaoke: {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',
     use: 'Following every word as it is said',
+    energy: 0.6,
+    suits: ['fast'],
     style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06, depth: 'auto', lineHeight: 1.3 },
   },
 };

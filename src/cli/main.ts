@@ -11,6 +11,7 @@ import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.
 import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
 import { looksReel, looksSheet } from '../looks.js';
+import { mixVideo } from '../mix.js';
 import { registerScore } from './score.js';
 import { ANIMATION_STYLES } from '../render/animate.js';
 
@@ -375,6 +376,32 @@ program
       return;
     }
     for (const [name, p] of Object.entries(PRESETS)) process.stdout.write(`${name.padEnd(12)} ${p.use}. ${p.description}\n`);
+  });
+
+program
+  .command('mix')
+  .description('weave a few looks through one video: each passage takes the look that suits what is being said')
+  .argument('<input>', 'video file')
+  .option('-o, --output <file>', 'video to write (default: <input>.mix.mp4)')
+  .option('--looks <names>', 'the looks to weave, comma list (see cinecap presets), e.g. hero,cascade,headline')
+  .option('--count <n>', 'or just how many looks, 2 to 6: cinecap picks them (default 3)', num(1, 13))
+  .option('--seed <n>', 'another take: different passage lengths and block arrangements', num(0, 1e9))
+  .option('-t, --transcript <file>', 'use an existing transcript instead of transcribing')
+  .option('-m, --model <name>', 'speech model (see caption --help)', 'auto')
+  .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
+  .option('--vocab <words>', VOCAB_HELP)
+  .option('--json', 'print the plan (which look plays when, and why) as JSON')
+  .action(async (input: string, o: { output?: string; looks?: string; count?: number; seed?: number; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
+    const inPath = resolve(input);
+    const output = resolve(o.output ?? inPath.replace(/\.[^./\\]+$/, '') + '.mix.mp4');
+    const looks = o.looks ? o.looks.split(',').map((x) => x.trim()).filter(Boolean) : o.count ?? 3;
+    const result = await mixVideo({
+      input: inPath, output, looks, seed: o.seed,
+      transcript: o.transcript ? resolve(o.transcript) : undefined, model: o.model, language: o.language, vocab: o.vocab,
+      log: (stage, detail) => { if (!o.json) process.stderr.write(`• ${stage}  ${detail ?? ''}\n`); },
+    });
+    if (o.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    else process.stdout.write(`✓ ${result.plan.length} passages in ${result.looks.length} looks (${result.looks.join(', ')}) → ${result.output}\n`);
   });
 
 program

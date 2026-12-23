@@ -117,6 +117,27 @@ A rest uses the preset's `rest` style: one small line in the look's sans, every 
 size, no accent. It swaps in and out whole (`style.plain`): the studied edits give their quiet
 captions no animation at all.
 
+## Mixing looks
+
+`src/mix.ts` weaves several looks (block looks or line looks) through one video.
+
+1. **Passages** (`planPassages`). The speech is split at sentence ends and at pauses of 450 ms
+   or more, then gathered into passages of 4 to 11 s. The length aimed for changes from one
+   passage to the next (5.5, 8.5, 4.5, 9.5, 6.5 s), so the looks do not change on a beat.
+2. **Reading.** Each passage gets an energy from its pace (words per second of speech), short
+   sentences, numbers, questions and exclamations.
+3. **Direction** (`directMix`). Every preset has an `energy` (0 quiet to 1 loud) and may say what
+   it `suits` (number, fast, question, calm, statement). Passage energies and look energies are
+   both ranked, so the match is relative: the liveliest passages of this speaker get the loudest
+   of the chosen looks. A look that suits what the passage holds is preferred; the opening leans
+   loud; the steadiest look is home and gets a small preference; a look used more than the others
+   waits; no look plays twice in a row; a look left out is given the passage it fits best.
+4. **Render.** Each passage is captioned in its look and the passages are joined. Looks change in
+   the pause between sentences, so no caption is split.
+
+The reel (`cinecap looks --reel`) uses the same joining with equal shares, in order, with title
+cards: a presentation of the looks. The mix is the edit.
+
 ## Status
 
 Built: the composer, the `cascade` look, its motion and depth. Checked on a landscape clip (words

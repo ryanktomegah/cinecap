@@ -115,6 +115,22 @@ Skip this step when the user already named a look, or asked for a quick result w
 
 Every look can put its big key word behind the speaker (`--depth off` turns it off).
 
+### More than one look in a video
+
+A video can carry several looks, woven together: each passage takes the look that suits what is
+being said, one look is home and keeps coming back, and no look plays twice in a row. **Ask the
+user how many looks they want in this video**: one (the usual choice for a short clip), or two,
+three or four mixed. More than four rarely reads as a style.
+
+```
+cinecap mix talk.mp4 --looks hero,cascade,headline -t talk.transcript.json
+cinecap mix talk.mp4 --count 3 -t talk.transcript.json     # cinecap picks the three
+```
+
+It writes `talk.mix.mp4` and prints which look plays when and why (`--json` for the plan).
+`--seed 2` gives another take. When the user picked their favourites from the `looks` image,
+pass exactly those.
+
 `cascade`, `editorial`, `hero` and `poster` are the block looks: they compose the strongest
 captions as a title-like block and leave the others as small plain lines, so the blocks land.
 `--density 0.8` composes more of them, `--density 0.3` fewer; `--seed 2` gives another
