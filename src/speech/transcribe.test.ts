@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { CHUNK, cacheKey, parseWav, planChunks, transcribe, unpunctuated, vocabPrompt, wavBytes } from './transcribe.js';
+import { CHUNK, HESITATION, cacheKey, parseWav, planChunks, speechHoles, transcribe, unpunctuated, vocabPrompt, wavBytes } from './transcribe.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'cinecap-transcribe-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -93,6 +93,46 @@ describe('unpunctuated', () => {
     expect(unpunctuated(words('when do you struggle for meaning um maybe when things are going really well'))).toBe(true);
     expect(unpunctuated(words('When do you struggle for meaning? Maybe when things are going really well.'))).toBe(false);
     expect(unpunctuated(words('just a few words'))).toBe(false);
+  });
+});
+
+describe('speechHoles', () => {
+  // 10 ms frames: -20 dB while speaking, -55 dB room tone
+  const env = (spans: Array<[number, number]>, ms = 6000) => {
+    const db = new Float32Array(ms / 10).fill(-55);
+    for (const [a, b] of spans) for (let f = a / 10; f < b / 10; f++) db[f] = -20;
+    return db;
+  };
+  const word = (startMs: number, endMs: number) => ({ startMs, endMs });
+
+  it('finds speech that got no word: a missed opening and a missed stretch in the middle', () => {
+    const db = env([[300, 1100], [2000, 3000], [3400, 4200], [4600, 5400]]);
+    const holes = speechHoles(db, [word(2000, 2400), word(2450, 3000), word(4600, 5000), word(5050, 5400)]);
+    expect(holes).toEqual([{ startMs: 300, endMs: 1100 }, { startMs: 3400, endMs: 4200 }]);
+  });
+
+  it('finds nothing when every stretch of speech has its words', () => {
+    const db = env([[500, 1500], [2500, 3500]]);
+    expect(speechHoles(db, [word(500, 900), word(950, 1500), word(2500, 3000), word(3050, 3500)])).toEqual([]);
+  });
+
+  it('is not fooled by room tone, a short click, or the edges of a word', () => {
+    const db = env([[1000, 2000]]);
+    for (let f = 300; f < 310; f++) db[f] = -20; // a 100 ms click
+    for (let f = 400; f < 480; f++) db[f] = -44; // louder room tone, still far under the voice
+    expect(speechHoles(db, [word(1080, 1900)])).toEqual([]); // DTW ran 80 ms late and ended early
+  });
+
+  it('bridges a short dip inside one stretch of speech', () => {
+    const db = env([[300, 700], [760, 1200], [3000, 4000]]);
+    expect(speechHoles(db, [word(3000, 4000)])).toEqual([{ startMs: 300, endMs: 1200 }]);
+  });
+});
+
+describe('hesitation sounds', () => {
+  it('are told from words', () => {
+    for (const t of ['um', 'uh', 'Uhh', 'er', 'hmm', 'mhm', 'euh', 'eh', 'äh', 'ähm']) expect(HESITATION.test(t), t).toBe(true);
+    for (const t of ['you', 'know', 'yeah', 'I', 'so', 'and', 'her', 'ham', 'aha', 'the', 'hum']) expect(HESITATION.test(t), t).toBe(false);
   });
 });
 

@@ -187,6 +187,7 @@ export async function getTranscript(job: TranscriptJob): Promise<{ transcript: T
         prompt: vocab || undefined,
         onProgress: (p) => job.progress?.('transcribe', p),
       });
+  if (!job.transcript && typeof raw.meta?.recoveredWords === 'number') log('speech', `${raw.meta.recoveredWords} words recovered from speech the first pass skipped`);
   if (!job.transcript && raw.meta?.verificationFailed) log('speech', 'Turbo verification failed, using the primary transcript');
   if (!job.transcript && Array.isArray(raw.meta?.changes)) {
     log('speech', raw.meta.changes.length + ' phrase corrections using ' + raw.meta.verifier);

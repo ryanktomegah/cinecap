@@ -9,11 +9,11 @@ import type { Transcript } from '../core/types.js';
 import { DEFAULT_MODEL, defaultCacheDir, dtwPresetFor, ensureModel, isModelPath, stderrDownloadProgress, type ModelProgress } from './models.js';
 import { verifySpeech } from './verify.js';
 import { normalizeWords } from './normalize.js';
-import { envelopeDb, findSilences, refineWithSilences, silenceThreshold, type RefineReport, type Silence } from './refine.js';
+import { FRAME_MS, envelopeDb, findSilences, refineWithSilences, silenceThreshold, type RefineReport, type Silence } from './refine.js';
 import { hasDtw, parseWhisperJson, type RawWord, type WhisperJsonFull } from './whisperJson.js';
 
 /** Bump when flags or post-processing change so stale cached transcripts are not reused. */
-export const PIPELINE_VERSION = 7;
+export const PIPELINE_VERSION = 10;
 const MAX_THREADS = 4;
 const HASH_CHUNK = 4 * 1024 * 1024;
 
@@ -168,6 +168,51 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
         }
         tail = piece.words.slice(-PRIMER_WORDS).map((w) => w.text).join(' ');
       }
+      // Every word: whisper tidies as it writes, and skips a hesitant opening or a false start.
+      // Wherever the audio holds speech that got no word, that stretch is heard again on its own,
+      // with a little audio either side for context, and the words timed inside it are put in.
+      let recovered = 0;
+      const holes = speechHoles(db, rawWords).slice(0, MAX_HOLES);
+      if (holes.length) {
+        const files: Array<{ file: string; from: number; hole: Silence }> = [];
+        for (const [h, hole] of holes.entries()) {
+          const from = Math.max(0, hole.startMs - HOLE_CONTEXT_MS);
+          const to = Math.min(audioMs, hole.endMs + HOLE_CONTEXT_MS);
+          const file = join(work, `hole-${h}.wav`);
+          await writeFile(file, wavBytes(pcm.subarray(Math.round((from * sampleRate) / 1000), Math.round((to * sampleRate) / 1000)), sampleRate));
+          files.push({ file, from, hole });
+        }
+        // One process for all of them (the model loads once). The primer is hesitant speech in the
+        // speaker's language: whisper copies its primer's manner, and here the manner wanted is
+        // "write every um and false start".
+        const primer = joinPrompt(prompt, VERBATIM_SEED[(detected ?? spoken).slice(0, 2)] ?? '');
+        const args = ['-m', modelPath, '-l', spoken, '-t', threads, '-ojf', '-np', '-nt'];
+        if (dtw) args.push('--dtw', dtw, '-nfa');
+        if (primer) args.push('--prompt', primer);
+        const ran = await run(bin, [...args, ...files.map((f) => f.file)]).then(() => true, () => false);
+        const core = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        for (const { file, from, hole } of ran ? files : []) {
+          let json: WhisperJsonFull;
+          try {
+            json = JSON.parse(await readFile(`${file}.json`, 'utf8')) as WhisperJsonFull;
+          } catch {
+            continue;
+          }
+          const heard = parseWhisperJson(json, { useDtw: dtw != null && hasDtw(json) });
+          for (const w of heard.words) {
+            const at = w.startMs + from;
+            if (at < hole.startMs - HOLE_EDGE_MS || at > hole.endMs + HOLE_EDGE_MS) continue;
+            if ((w.confidence ?? 1) < HOLE_MIN_CONFIDENCE) continue;
+            // a hesitation sound is speech but not a word: nobody wants "um" set in type
+            if (HESITATION.test(core(w.text))) continue;
+            // the same word already written right there is the same utterance, heard twice
+            if (rawWords.some((x) => Math.abs(x.startMs - at) < 450 && core(x.text) === core(w.text))) continue;
+            rawWords.push({ ...w, startMs: at, endMs: w.endMs == null ? null : w.endMs + from, ...(w.punctMs == null ? {} : { punctMs: w.punctMs + from }) });
+            recovered++;
+          }
+        }
+      }
+      if (recovered) rawWords.sort((a, b) => a.startMs - b.startMs);
       const parsed = { language: detected, words: rawWords };
 
       const refined = refineWithSilences(parsed.words, silences, audioMs, { dips });
@@ -186,7 +231,7 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
         cached: false,
         audioMs,
       };
-      transcript.meta = { ...report };
+      transcript.meta = { ...report, ...(recovered ? { recoveredWords: recovered } : {}) };
       await mkdir(join(cacheDir, 'transcripts'), { recursive: true });
       const tmp = `${cacheFile}.${process.pid}.tmp`;
       await writeFile(tmp, JSON.stringify({ transcript, report }));
@@ -224,6 +269,73 @@ export function planChunks(silences: Silence[], audioMs: number, dips: Silence[]
   cuts.push(audioMs);
   return cuts;
 }
+
+/** Speech that got no word: how long it must be, how loud against the speaker, how much to hear again. */
+export const HOLE_MS = 220;
+const HOLE_BELOW_SPEECH_DB = 14;
+const HOLE_CONTEXT_MS = 1600;
+const HOLE_EDGE_MS = 180;
+const HOLE_MIN_CONFIDENCE = 0.3;
+const MAX_HOLES = 40;
+
+/**
+ * Stretches of the audio where someone is speaking and the transcript has no word. "Speaking" is
+ * judged against this speaker: frames within HOLE_BELOW_SPEECH_DB of the level the transcribed
+ * words reach, for HOLE_MS or more (a dip of under 100 ms does not end a stretch). Room tone,
+ * breaths and quiet handling noise sit far below that and are not speech.
+ */
+export function speechHoles(db: Float32Array, words: Array<{ startMs: number; endMs: number | null }>): Silence[] {
+  if (words.length === 0 || db.length === 0) return [];
+  const covered = new Uint8Array(db.length);
+  const levels: number[] = [];
+  for (const w of words) {
+    const a = Math.max(0, Math.floor(w.startMs / FRAME_MS));
+    const b = Math.min(db.length - 1, Math.ceil((w.endMs ?? w.startMs + 260) / FRAME_MS));
+    for (let f = a; f <= b; f++) {
+      covered[f] = 1;
+      levels.push(db[f]!);
+    }
+  }
+  if (levels.length < 10) return [];
+  levels.sort((x, y) => x - y);
+  // the level speech reaches: its upper half, so pauses inside words' spans do not drag it down
+  const speech = levels[Math.floor(levels.length * 0.75)]!;
+  const loud = (f: number) => db[f]! >= speech - HOLE_BELOW_SPEECH_DB;
+  // a word's own neighbourhood is spoken for: DTW times run a little early or late
+  const pad = Math.round(140 / FRAME_MS);
+  const near = (f: number) => {
+    for (let k = Math.max(0, f - pad); k <= Math.min(db.length - 1, f + pad); k++) if (covered[k]) return true;
+    return false;
+  };
+  const out: Silence[] = [];
+  const dip = Math.round(100 / FRAME_MS);
+  let start = -1;
+  let last = -1;
+  for (let f = 0; f <= db.length; f++) {
+    const on = f < db.length && loud(f) && !near(f);
+    if (on) {
+      if (start < 0) start = f;
+      last = f;
+    } else if (start >= 0 && (f === db.length || f - last > dip)) {
+      if ((last - start + 1) * FRAME_MS >= HOLE_MS) out.push({ startMs: start * FRAME_MS, endMs: (last + 1) * FRAME_MS });
+      start = -1;
+    }
+  }
+  return out;
+}
+
+/** Sounds of hesitation (um, uh, er, hmm, euh, äh): heard, never captioned. */
+export const HESITATION = /^(u+h+m*|u+m+|e+r+m*|h+m+|m+h*m+|a+h+|e+u+h+|e+h+m*|ä+h+m*|hein)$/i;
+
+/** Hesitant speech per language: the manner whisper should keep when a stretch is heard again. */
+const VERBATIM_SEED: Record<string, string> = {
+  en: 'Um, so, I, I think, uh, yeah, you know, I mean, like, well,',
+  fr: 'Euh, donc, je, je pense, euh, ouais, tu vois, enfin, genre, bon,',
+  es: 'Eh, pues, yo, yo creo, eh, sí, ya sabes, o sea, bueno,',
+  pt: 'Hum, então, eu, eu acho, é, sim, sabe, quer dizer, tipo, bom,',
+  de: 'Ähm, also, ich, ich denke, äh, ja, weißt du, ich meine, na ja,',
+  it: 'Ehm, allora, io, io penso, eh, sì, sai, cioè, tipo, beh,',
+};
 
 /** A few punctuated words per language: the style whisper should write in. */
 const STYLE_SEED: Record<string, string> = {

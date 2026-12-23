@@ -45,6 +45,10 @@
   strong ending, the opening and the close. The others stay small plain lines that swap with no
   animation, so the blocks land. `--density 0..1` sets the share (default 0.55; 1 composes every
   caption).
+- **Every word is captioned.** The speech model tidies as it writes and can skip a hesitant
+  opening, a false start or a repeated phrase, leaving speech with no caption. cinecap now checks
+  the audio for speech that got no word, hears just those stretches again and puts the words in
+  (hesitation sounds like "um" are still left out).
 - **Speech is heard right more often.** The default model is now whisper `large-v3-turbo`
   (quantized, 574 MB: about the size of `small`, faster than it on Apple Silicon and far better
   at hearing words). The text is decoded on its own and the words timed separately, which fixed

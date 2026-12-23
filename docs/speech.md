@@ -36,7 +36,17 @@ per word. Public API (`src/speech/index.ts`):
    keeps sentences and style continuous across the cut. A piece that still comes back with no
    punctuation is decoded once more behind a short punctuated primer in its language. One
    process at a time (an in-process queue serialises concurrent calls).
-4. **Words** from the full JSON tokens (`whisperJson.ts`), then **energy refinement** (`refine.ts`),
+4. **Every word.** whisper tidies as it writes: it skips a hesitant opening ("you know, I don't
+   think the,"), a false start, a repeated phrase. The speaker is talking and no word is written.
+   `speechHoles` finds those stretches on the audio itself: 220 ms or more within 14 dB of the
+   level this speaker's transcribed words reach (room tone and breaths sit far below), with no
+   word within 140 ms. Each one is heard again on its own with 1.6 s of audio either side, in one
+   whisper process, behind a primer of hesitant speech in the speaker's language (whisper copies
+   its primer's manner). Only the words timed inside the stretch are kept, never one already
+   written there, never a hesitation sound ("um", "uh", "euh"). On a 2 min 41 s interview this
+   recovered 21 words, including the first seven of the clip; on two cleanly spoken clips, none.
+   `Transcript.meta.recoveredWords` reports the count.
+5. **Words** from the full JSON tokens (`whisperJson.ts`), then **energy refinement** (`refine.ts`),
    then **normalisation** (`normalize.ts`: sorted, ≥ 60 ms per word when room allows, `end ≤ next start`).
 5. **Cache**: `~/.cache/cinecap/transcripts/<key>.json`, key = sha256(size + first 4 MB + last 4 MB of the
    file + model + language + vocab prompt + `PIPELINE_VERSION`). --fix never touches the
