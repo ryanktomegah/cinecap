@@ -33,7 +33,7 @@ import { analyzeScene, AVOID_ALL, planCaptionPlacement, computeMattes, openMatte
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 import { directEffects } from './render/fx-director.js';
 import { sampleBackdrop } from './render/backdrop.js';
-import { adaptInk, composeVisual, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
+import { adaptInk, blockInk, composeVisual, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
 import { selectDirection } from './visual/direction.js';
 import { scoreRhythm } from './visual/rhythm.js';
 import { readStory } from './visual/story.js';
@@ -388,6 +388,14 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
       if (side) timeline.sideLight = side;
       else timeline.groups = timeline.groups.map(g => adaptInk(g, backdrop));
     }
+  }
+  // Block looks set white and accent type without an outline: check what is behind each caption.
+  if (composed && !job.style?.stroke && !job.style?.shadow && !job.style?.colorOverride) {
+    const backdrop = await sampleBackdrop('ffmpeg', input, timeline, { spoken: true, fps: 4 });
+    const before = timeline.groups;
+    timeline.groups = before.map((g) => blockInk(g, backdrop));
+    const changed = timeline.groups.filter((g, i) => g !== before[i]).length;
+    if (changed) log('ink', `${changed} captions adapted to a bright background`);
   }
   // The effect director picks which key words get which effect, now that the layout is final.
   // Key-word effects assume a word on a line of text; a composed block has its own emphasis.

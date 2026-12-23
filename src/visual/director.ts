@@ -234,3 +234,35 @@ export function adaptInk(g: LaidOutGroup, backdrop: Backdrop): LaidOutGroup {
     shadow: { enabled: true, color: '#120F19', blur: 24, opacity: 0.56 },
   } };
 }
+
+const DARK_INK = '#211D21';
+const rgbOf = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+const luminance = ([r, g, b]: [number, number, number]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/**
+ * Ink for a block look, decided from what is behind each caption.
+ * - On a consistently light surface the white words go dark, as in adaptInk, and a coloured word
+ *   keeps its hue but is deepened until it reads there.
+ * - Across an edge (part of the caption over a bright surface, part over a dark one) each word
+ *   takes the ink that reads where it sits, and the shadow is strengthened. Edited videos do the
+ *   same with a difference blend; one ink for the whole phrase would lose half of it.
+ */
+export function blockInk(g: LaidOutGroup, backdrop: Backdrop): LaidOutGroup {
+  const out = adaptInk(g, backdrop);
+  if (out === g) return g;
+  const deepen = (hex: string, w: LaidOutGroup['words'][number]) => {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return w;
+    const rgb = rgbOf(hex);
+    if (Math.max(...rgb) - Math.min(...rgb) <= 0.25) return { ...w, color: DARK_INK };
+    const k = Math.min(1, 0.2 / Math.max(0.01, luminance(rgb)));
+    return { ...w, color: ('#' + rgb.map((c) => Math.round(c * k * 255).toString(16).padStart(2, '0')).join('')).toUpperCase() };
+  };
+  if (out.words.every((w) => w.color === DARK_INK)) return { ...out, words: g.words.map((w) => deepen(w.color, w)) };
+  return {
+    ...out,
+    words: g.words.map((w) => {
+      const b = backdrop[ghostKey(g, w)];
+      return b && b.fill > 0.5 && b.ring > 0.42 ? deepen(w.color, w) : w;
+    }),
+  };
+}

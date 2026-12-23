@@ -289,9 +289,10 @@ export interface StyleOptions {
    * 'cascade': heavy words sized by their width, small glue words in the gaps, staggered lines.
    * 'editorial': bold sans linking words, large serif italic meaning words, stacked.
    * 'hero': one face; a single word two to three times bigger, the rest tiny lines against it.
+   * 'poster': thin linking words against one heavy condensed word.
    * 'none' on a caption of a lockup look: this one stays a plain line (a rest).
    */
-  lockup?: 'cascade' | 'editorial' | 'hero' | 'none';
+  lockup?: 'cascade' | 'editorial' | 'hero' | 'poster' | 'none';
   /**
    * How a block arrives. 'words': each meaning word fades in as it is spoken. 'block': the whole
    * block fades up and rises once, and later words cut on inside it. ['words']

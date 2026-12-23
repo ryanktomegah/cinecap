@@ -121,6 +121,7 @@ cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
 | `cascade` | Each phrase composed as one block: heavy italic words sized by their width, small serif words in the gaps, one word in the accent colour, big words fading in as spoken | auto |
 | `editorial` | Each phrase composed as a stack: linking words in a bold sans, meaning words in a large serif italic, one in red; the block fades up together | auto |
 | `hero` | One bold white sans; in each composed caption a single word is two to three times bigger and the others are tiny lines stepped against it; words rise in from a soft blur | auto |
+| `poster` | Thin white linking words against one heavy condensed word in the accent colour; words slide into place | auto |
 | `karaoke` | Whole caption shown, the spoken word lit in an accent box (white box with dark text when the word itself is in the accent colour) | auto |
 
 The accent colour is picked from the footage (its strongest colour, lightened); `--accent` sets your own.

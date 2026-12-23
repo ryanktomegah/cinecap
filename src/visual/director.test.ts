@@ -6,7 +6,8 @@ import { layoutGroups } from '../layout/engine.js';
 import { mergeStyle } from '../pipeline.js';
 import { directEffects } from '../render/fx-director.js';
 import { groupStyle, wordState } from '../render/animate.js';
-import { adaptInk, composeVisual, editorialRegion, interviewLight, planVisual } from './director.js';
+import { adaptInk, blockInk, composeVisual, editorialRegion, interviewLight, planVisual } from './director.js';
+import type { LaidOutGroup, LaidOutWord } from '../core/types.js';
 import { passages, type Passage } from './story.js';
 
 const scene: SceneAnalysis = {
@@ -164,5 +165,36 @@ describe('visual direction', () => {
     expect(b.scale).toBe(1);
     expect(b.opacity).toBe(1);
     expect(b.dy).toBe(0);
+  });
+});
+
+describe('block ink', () => {
+  const w = (index: number, color: string): LaidOutWord => ({ text: 'word', tier: 'normal', startMs: 0, endMs: 1, x: 0, y: 0, width: 10, ascent: 1, descent: 1,
+    fontFamily: 'Inter', fontWeight: 700, fontStyle: 'normal', fontSizePx: 40, color, line: 0, index });
+  const g: LaidOutGroup = { id: 0, startMs: 0, endMs: 1000, words: [w(0, '#FFFFFF'), w(1, '#FDC773'), w(2, '#FFFFFF')], bbox: { x: 0, y: 0, w: 1, h: 1 },
+    region: { x: 0, y: 0, w: 1, h: 1, align: 'center', vAlign: 'middle' } };
+  const light = { ring: 0.8, fill: 0.8 };
+  const dark = { ring: 0.1, fill: 0.1 };
+
+  it('leaves a caption over a dark picture alone', () => {
+    expect(blockInk(g, { '0:0': dark, '0:1': dark, '0:2': dark })).toBe(g);
+  });
+
+  it('on a light surface: white goes dark, the accent keeps its hue but deepens', () => {
+    const out = blockInk(g, { '0:0': light, '0:1': light, '0:2': light });
+    expect(out.words[0]!.color).toBe('#211D21');
+    expect(out.words[2]!.color).toBe('#211D21');
+    const [r, gr, b] = [1, 3, 5].map((i) => parseInt(out.words[1]!.color.slice(i, i + 2), 16));
+    expect(r!).toBeGreaterThan(gr!); // still a warm colour
+    expect(gr!).toBeGreaterThan(b!);
+    expect(0.2126 * r! + 0.7152 * gr! + 0.0722 * b!).toBeLessThan(0.25 * 255);
+  });
+
+  it('across an edge: each word takes the ink that reads where it sits', () => {
+    const out = blockInk(g, { '0:0': light, '0:1': dark, '0:2': dark });
+    expect(out.words[0]!.color).toBe('#211D21');
+    expect(out.words[1]!.color).toBe('#FDC773');
+    expect(out.words[2]!.color).toBe('#FFFFFF');
+    expect(out.style?.shadow?.enabled).toBe(true);
   });
 });

@@ -15,6 +15,11 @@
 - **`hero`: a third block look** (`-p hero`). One bold white sans; a single word is set two to
   three times bigger and the other words are tiny lines stepped against it. Words rise in from a
   soft blur.
+- **`poster`: a fourth block look** (`-p poster`). Thin white linking words against one heavy
+  condensed word in the accent colour from the footage; words slide into place.
+- **Block looks read on bright backgrounds.** cinecap samples the picture behind each caption:
+  on a light surface white words turn dark and the accent word deepens; where a caption crosses
+  an edge between light and dark, each word takes the ink that reads where it sits.
 - **Blocks and rests.** In a block look only some captions are composed: a number, a question, a
   strong ending, the opening and the close. The others stay small plain lines that swap with no
   animation, so the blocks land. `--density 0..1` sets the share (default 0.55; 1 composes every

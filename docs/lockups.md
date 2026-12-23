@@ -69,6 +69,22 @@ ratio narrows beside a long hero word). The wider stagger steps the tiny lines a
 ends: above-left, below-right. Motion is the existing `float`: each word fades, sharpens and
 rises as it is spoken.
 
+## The poster
+
+`POSTER` is contrast of weight: linking words in a thin grotesque, the key word in a heavy
+condensed face at a little over twice their size, rows nearly touching. The key word takes the
+accent picked from the footage. Motion is the existing `slide`.
+
+## Ink
+
+Block looks carry no outline, so the picture behind them decides their ink
+(`blockInk`, after layout). The backdrop is sampled per word at 4 fps while the word is on screen.
+Over a dark or busy-dark picture nothing changes. On a consistently light surface white words
+go dark (#211D21) and a coloured word keeps its hue, scaled down to a luminance of 0.2. When a
+caption crosses an edge between a bright surface and a dark one, each word takes the ink that
+reads where it sits and the shadow is strengthened. `--color`, `--stroke` or `--shadow` set by
+the user turn this off.
+
 ## In the pipeline
 
 `style.lockup: 'cascade'` makes `layoutGroup` call the composer instead of the line breaker.

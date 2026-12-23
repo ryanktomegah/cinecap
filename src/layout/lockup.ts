@@ -113,7 +113,28 @@ export const HERO: LockupLook = {
   flip: 0.7,
 };
 
-export const LOCKUP_LOOKS = { cascade: CASCADE, editorial: EDITORIAL, hero: HERO } as const;
+/**
+ * The poster: contrast of weight. Linking words in a thin grotesque, the key word in a heavy
+ * condensed face, lower case, about twice their height, the rows just touching.
+ */
+export const POSTER: LockupLook = {
+  heavy: { family: 'Anton', weight: 400, italic: false, track: 0.004 },
+  small: { family: 'Inter', weight: 380, italic: false, track: -0.03 },
+  heavyTier: 'key',
+  heavyRun: 2,
+  smallScale: 0.42,
+  smallRun: 3,
+  smallWidth: 0.8,
+  smallEven: false,
+  heroShare: [0.74, 0.16],
+  otherShare: [0.55, 0.15],
+  accentOn: 'hero',
+  lead: 0.008,
+  stagger: [0.06, 0.14, 0.22],
+  flip: 0.6,
+};
+
+export const LOCKUP_LOOKS = { cascade: CASCADE, editorial: EDITORIAL, hero: HERO, poster: POSTER } as const;
 export type LockupName = keyof typeof LOCKUP_LOOKS;
 
 export interface LockupWord {
