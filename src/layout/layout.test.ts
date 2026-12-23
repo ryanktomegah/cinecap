@@ -731,12 +731,12 @@ describe('lockup look (style.lockup)', () => {
   const side: Region = { x: 0.05, y: 0.2, w: 0.4, h: 0.6, align: 'left', vAlign: 'middle' };
 
   it('composes the caption as a block: glue words small in the second face, the key word biggest and in the accent', () => {
-    const lg = one('even:n things:n like:m pull-ups.:k', { sc: LANDSCAPE, style: cascade, region: side });
+    const lg = one('even:n rivers:n like:m bridges.:k', { sc: LANDSCAPE, style: cascade, region: side });
     const of = (t: string) => lg.words.find((w) => w.text === t)!;
-    expect(lg.words.map((w) => w.text)).toEqual(['even', 'things', 'like', 'pull-ups']); // the stop is dropped
+    expect(lg.words.map((w) => w.text)).toEqual(['even', 'rivers', 'like', 'bridges']); // the stop is dropped
     expect(of('like').fontFamily).toBe('Besley');
-    expect(of('pull-ups').fontFamily).toBe('Inter');
-    expect(of('pull-ups').color).toBe('#F5C542');
+    expect(of('bridges').fontFamily).toBe('Inter');
+    expect(of('bridges').color).toBe('#F5C542');
     expect(of('even').color).toBe('#FFFFFF');
     expect(of('even').fontSizePx / of('like').fontSizePx).toBeGreaterThan(2);
     for (const w of lg.words) {
@@ -746,14 +746,14 @@ describe('lockup look (style.lockup)', () => {
   });
 
   it('marks the big heavy words as allowed behind the speaker, and only when depth is on', () => {
-    const on = one('even:n things:n like:m pull-ups.:k', { sc: LANDSCAPE, style: { ...cascade, depth: 'always' }, region: side });
+    const on = one('even:n rivers:n like:m bridges.:k', { sc: LANDSCAPE, style: { ...cascade, depth: 'always' }, region: side });
     expect(on.words.every((w) => w.depth === 'behind')).toBe(true);
-    const off = one('even:n things:n like:m pull-ups.:k', { sc: LANDSCAPE, style: { ...cascade, depth: 'off' }, region: side });
+    const off = one('even:n rivers:n like:m bridges.:k', { sc: LANDSCAPE, style: { ...cascade, depth: 'off' }, region: side });
     expect(off.words.some((w) => w.depth === 'behind')).toBe(false);
   });
 
   it('composes the same phrase the same way, and differently for another seed', () => {
-    const shape = (seed: number) => JSON.stringify(one('we:m built:n a:m wearable:n that:m tracks:n training:k', { sc: LANDSCAPE, style: { ...cascade, seed }, region: side }).words.map((w) => [w.x, w.y, w.fontSizePx]));
+    const shape = (seed: number) => JSON.stringify(one('we:m planted:n a:m garden:n that:m feeds:n families:k', { sc: LANDSCAPE, style: { ...cascade, seed }, region: side }).words.map((w) => [w.x, w.y, w.fontSizePx]));
     expect(shape(0)).toBe(shape(0));
     expect(new Set([0, 1, 2, 3, 4, 5].map(shape)).size).toBeGreaterThan(2);
   });

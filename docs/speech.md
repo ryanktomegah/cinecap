@@ -28,16 +28,16 @@ per word. Public API (`src/speech/index.ts`):
    than it on Apple Silicon and far better at hearing words. `-m small` is the lighter choice for
    slow CPU-only machines.
 3. **whisper.cpp**, text only (`-nt`), in pieces cut at pauses. Asked for text and timestamps at
-   once, whisper hears worse: on one 27 s clip `small` wrote "strange raining" for "strength
-   training" and Turbo dropped every capital and stop, while both wrote it perfectly with text
+   once, whisper hears worse: on one 27 s clip `small` misheard a plain two-word phrase and three
+   names, and Turbo dropped every capital and stop, while both wrote it perfectly with text
    only. So the text is decoded alone and DTW times each token. Text-only decoding advances in
    blind 30 s steps, so the audio is cut first (`planChunks`: the longest pause between 14 s and
    28 s into each piece) and each piece is primed with the last 28 words of the one before, which
    keeps sentences and style continuous across the cut. A piece that still comes back with no
    punctuation is decoded once more behind a short punctuated primer in its language. One
    process at a time (an in-process queue serialises concurrent calls).
-4. **Every word.** whisper tidies as it writes: it skips a hesitant opening ("you know, I don't
-   think the,"), a false start, a repeated phrase. The speaker is talking and no word is written.
+4. **Every word.** whisper tidies as it writes: it skips a hesitant opening ("you know, I mean,
+   the,"), a false start, a repeated phrase. The speaker is talking and no word is written.
    `speechHoles` finds those stretches on the audio itself: 220 ms or more within 14 dB of the
    level this speaker's transcribed words reach (room tone and breaths sit far below), with no
    word within 140 ms. Each one is heard again on its own with 1.6 s of audio either side, in one

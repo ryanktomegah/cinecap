@@ -14,8 +14,8 @@ const input = (text: string, key: string, over: Partial<LockupInput> = {}): Lock
 
 describe('cascade lockup', () => {
   it('keeps every word inside the box, in reading order down the block', () => {
-    const { words, bbox } = composeCascade(input('We built a wearable that tracks strength training', 'training'));
-    expect(words.map((w) => w.text).join(' ')).toBe('We built a wearable that tracks strength training');
+    const { words, bbox } = composeCascade(input('We planted a garden that feeds seven families', 'families'));
+    expect(words.map((w) => w.text).join(' ')).toBe('We planted a garden that feeds seven families');
     for (const w of words) {
       expect(w.x).toBeGreaterThanOrEqual(100 - 1);
       expect(w.x + w.width).toBeLessThanOrEqual(700 + 1);
@@ -28,37 +28,37 @@ describe('cascade lockup', () => {
   });
 
   it('sets glue words small in the second face and the payoff word biggest, in the accent', () => {
-    const { words } = composeCascade(input('it is hard to do research', 'research'));
+    const { words } = composeCascade(input('it is easy to do nothing', 'nothing'));
     const of = (t: string) => words.find((w) => w.text === t)!;
     expect(of('is').fontFamily).toBe('Besley');
-    expect(of('research').fontFamily).toBe('Inter');
-    expect(of('research').color).toBe('#F4C712');
-    expect(of('hard').color).toBe('#ffffff');
-    expect(of('research').width).toBeGreaterThan(of('hard').width);
-    expect(of('hard').fontSizePx / of('is').fontSizePx).toBeGreaterThan(2);
+    expect(of('nothing').fontFamily).toBe('Inter');
+    expect(of('nothing').color).toBe('#F4C712');
+    expect(of('easy').color).toBe('#ffffff');
+    expect(of('nothing').width).toBeGreaterThan(of('easy').width);
+    expect(of('easy').fontSizePx / of('is').fontSizePx).toBeGreaterThan(2);
   });
 
   it('sizes by width: a short heavy word is set larger than a long one', () => {
-    const { words } = composeCascade(input('open source is fundamentally necessary', 'necessary'));
+    const { words } = composeCascade(input('slow bread is wonderfully ordinary', 'ordinary'));
     const of = (t: string) => words.find((w) => w.text === t)!;
-    expect(of('open').fontSizePx).toBeGreaterThan(of('fundamentally').fontSizePx * 1.3);
+    expect(of('slow').fontSizePx).toBeGreaterThan(of('wonderfully').fontSizePx * 1.3);
   });
 
   it('tightens the leading: a line starts above the bottom of the line before it', () => {
-    const { words } = composeCascade(input('even things like pull-ups', 'pull-ups'));
+    const { words } = composeCascade(input('even rivers like bridges', 'bridges'));
     const even = words.find((w) => w.text === 'even')!;
-    const things = words.find((w) => w.text === 'things')!;
+    const things = words.find((w) => w.text === 'rivers')!;
     expect(things.y - things.ascent).toBeLessThan(even.y + even.descent);
   });
 
   it('is repeatable for a seed and varies between seeds', () => {
-    const shape = (seed: number) => composeCascade(input('We built a wearable that tracks strength training', 'training', { seed })).words.map((w) => `${w.x},${w.y},${w.fontSizePx}`).join('|');
+    const shape = (seed: number) => composeCascade(input('We planted a garden that feeds seven families', 'families', { seed })).words.map((w) => `${w.x},${w.y},${w.fontSizePx}`).join('|');
     expect(shape(5)).toBe(shape(5));
     expect(new Set([1, 2, 3, 4, 5, 6].map(shape)).size).toBeGreaterThan(2);
   });
 
   it('keeps small words readable when the block has to shrink', () => {
-    const { words } = composeCascade(input('We built a wearable that tracks strength training', 'training', { box: { x: 0, y: 0, w: 260, h: 600 } }));
+    const { words } = composeCascade(input('We planted a garden that feeds seven families', 'families', { box: { x: 0, y: 0, w: 260, h: 600 } }));
     const small = words.filter((w) => w.fontFamily === 'Besley');
     expect(Math.min(...small.map((w) => w.fontSizePx))).toBeGreaterThanOrEqual(20);
   });
@@ -73,19 +73,19 @@ describe('editorial lockup', () => {
   });
 
   it('sets linking words in the sans and key words in the serif italic, the first italic line in the accent', () => {
-    const out = ed('the single greatest skill you can develop', ['greatest', 'skill', 'develop']).words;
+    const out = ed('the quiet little habit you can build', ['little', 'habit', 'build']).words;
     const of = (t: string) => out.find((w) => w.text === t)!;
-    expect(of('single').fontFamily).toBe('Poppins');
-    expect(of('greatest').fontFamily).toBe('Playfair Display');
-    expect(of('greatest').fontStyle).toBe('italic');
-    expect(of('greatest').y).toBe(of('skill').y); // two key words share a line
-    expect(of('greatest').color).toBe('#F2262B');
-    expect(of('develop').color).toBe('#ffffff');
-    expect(of('develop').fontSizePx).toBeGreaterThan(of('greatest').fontSizePx);
+    expect(of('quiet').fontFamily).toBe('Poppins');
+    expect(of('little').fontFamily).toBe('Playfair Display');
+    expect(of('little').fontStyle).toBe('italic');
+    expect(of('little').y).toBe(of('habit').y); // two key words share a line
+    expect(of('little').color).toBe('#F2262B');
+    expect(of('build').color).toBe('#ffffff');
+    expect(of('build').fontSizePx).toBeGreaterThan(of('little').fontSizePx);
   });
 
   it('keeps the linking words at one steady size, block after block', () => {
-    const a = ed('the single greatest skill you can develop', ['greatest', 'skill', 'develop']).words;
+    const a = ed('the quiet little habit you can build', ['little', 'habit', 'build']).words;
     const b = ed('it is hard to do research', ['research']).words;
     const glue = (ws: typeof a) => [...new Set(ws.filter((w) => w.fontFamily === 'Poppins').map((w) => Math.round(w.fontSizePx)))];
     expect(glue(a)).toHaveLength(1);
@@ -95,7 +95,7 @@ describe('editorial lockup', () => {
   });
 
   it('wraps a long run of linking words instead of shrinking it', () => {
-    const out = ed('I had this long conversation with my friend Demis', ['Demis'], { box: { x: 0, y: 0, w: 420, h: 900 } }).words;
+    const out = ed('I had this long conversation with my friend Marta', ['Marta'], { box: { x: 0, y: 0, w: 420, h: 900 } }).words;
     const glue = out.filter((w) => w.fontFamily === 'Poppins');
     expect(new Set(glue.map((w) => w.y)).size).toBeGreaterThanOrEqual(2);
     for (const w of out) expect(w.x + w.width).toBeLessThanOrEqual(421);
@@ -117,8 +117,8 @@ describe('hero lockup', () => {
   }).words;
 
   it('sets one word two to four times bigger, everything in one face and colour', () => {
-    const out = hero('what is love?', 'love?');
-    const big = out.find((w) => w.text === 'love?')!;
+    const out = hero('what is time?', 'time?');
+    const big = out.find((w) => w.text === 'time?')!;
     const small = out.filter((w) => w !== big);
     expect(new Set(out.map((w) => w.fontFamily))).toEqual(new Set(['Inter']));
     expect(new Set(out.map((w) => w.color))).toEqual(new Set(['#ffffff']));
@@ -129,8 +129,8 @@ describe('hero lockup', () => {
   });
 
   it('narrows the ratio beside a long hero word rather than letting the small words vanish', () => {
-    const out = hero('the conversation that ends up', 'conversation', { x: 0, y: 0, w: 420, h: 700 });
-    const small = out.filter((w) => w.text !== 'conversation');
+    const out = hero('the celebration that follows on', 'celebration', { x: 0, y: 0, w: 420, h: 700 });
+    const small = out.filter((w) => w.text !== 'celebration');
     expect(Math.min(...small.map((w) => w.fontSizePx))).toBeGreaterThanOrEqual(29);
   });
 });

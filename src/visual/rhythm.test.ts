@@ -13,7 +13,7 @@ function cap(i: number, spec: string): CaptionGroup {
 }
 const talk = [
   'so:m here:n is:m the:m thing:n',
-  'we:m built:n a:m wearable:k',
+  'we:m built:n a:m lighthouse:k',
   'and:m it:m tracks:n everything.:k',
   'you:m know:n',
   'it:m costs:n 45:k dollars:n',

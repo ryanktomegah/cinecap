@@ -116,7 +116,7 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
       const dips = findSilences(db, thresholdDb, 40).filter((d) => d.endMs - d.startMs < 120);
 
       // whisper hears words best when it writes text only (no timestamp tokens): asked for both at
-      // once, small wrote "strange raining" for "strength training" and Turbo dropped capitals and
+      // once, small misheard plain words and names, and Turbo dropped capitals and
       // stops. So the text is decoded alone and DTW times the tokens. Text-only decoding moves in
       // blind 30 s steps, which would cut a word in two: the audio is cut at pauses instead, and
       // each piece is primed with the end of the one before, as whisper does for itself.
