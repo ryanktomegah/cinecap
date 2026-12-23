@@ -92,7 +92,28 @@ export const EDITORIAL: LockupLook = {
   flip: 0.5,
 };
 
-export const LOCKUP_LOOKS = { cascade: CASCADE, editorial: EDITORIAL } as const;
+/**
+ * The hero word: one face, one colour. A single word is set two to three times bigger than the
+ * rest, and the other words are tiny lines stepped against it (above-left, below-right).
+ */
+export const HERO: LockupLook = {
+  heavy: { family: 'Inter', weight: 700, italic: false, track: -0.055 },
+  small: { family: 'Inter', weight: 700, italic: false, track: -0.045 },
+  heavyTier: 'key',
+  heavyRun: 2,
+  smallScale: 0.36,
+  smallRun: 3,
+  smallWidth: 0.55,
+  smallEven: false,
+  heroShare: [0.9, 0.08],
+  otherShare: [0.6, 0.15],
+  accentOn: 'hero',
+  lead: 0.014,
+  stagger: [0.1, 0.18, 0.28],
+  flip: 0.7,
+};
+
+export const LOCKUP_LOOKS = { cascade: CASCADE, editorial: EDITORIAL, hero: HERO } as const;
 export type LockupName = keyof typeof LOCKUP_LOOKS;
 
 export interface LockupWord {
@@ -371,7 +392,9 @@ export function composeLockup(input: LockupInput): Lockup {
     // Small words that would land under the readable floor are enlarged and the block set again.
     const need = input.minEmPx / fitScale();
     if (smallEm < need) {
-      smallEm = Math.min(need, median * 0.6);
+      // Up to 0.8 of the meaning size: beside a long payoff word the ratio narrows, as it does in
+      // the edits this was measured on, before the glue words stop being readable.
+      smallEm = Math.min(need, median * 0.8);
       place(smallEm);
     }
   }

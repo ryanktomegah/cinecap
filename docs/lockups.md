@@ -61,6 +61,14 @@ the accent (red by default). The block arrives whole (`lockupMotion: 'block'`): 
 560 ms and one decelerating rise of 0.8 em of its smallest word, with later words cutting on
 inside it, as measured.
 
+## The hero word
+
+`HERO` uses one face and one colour. Only the key word is set in the meaning size, filling the
+block; every other word is a tiny line (about 0.36 of it, never under the readable floor, so the
+ratio narrows beside a long hero word). The wider stagger steps the tiny lines against the hero's
+ends: above-left, below-right. Motion is the existing `float`: each word fades, sharpens and
+rises as it is spoken.
+
 ## In the pipeline
 
 `style.lockup: 'cascade'` makes `layoutGroup` call the composer instead of the line breaker.

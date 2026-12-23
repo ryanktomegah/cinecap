@@ -86,6 +86,7 @@ If a passage is unintelligible, leave it as it is and tell the user.
 | `minimal` | Quiet or serious content. Small text, and the key word is set in bold. |
 | `cascade` | Motivational clips, punchy interviews, quotes. Each phrase is composed as one block like a title: big heavy words, tiny words tucked between them, one word in a colour from the footage. |
 | `editorial` | Thoughtful interviews, advice, founder talk. A stacked block: bold sans linking words and one or two large serif italic words, one in red. |
+| `hero` | Clean, modern podcasts and explainers. All white, one typeface: a single huge word per caption with tiny words stepped around it. |
 | `documentary`, `film`, `punch`, `karaoke` | Colour looks: key words in a colour picked from the footage (`--accent` to choose it). Run `cinecap presets` to see them all. |
 
 Every look can put its big key word behind the speaker (`--depth off` turns it off).

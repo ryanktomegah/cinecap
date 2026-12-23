@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { registerFonts } from './fonts.js';
-import { CASCADE, EDITORIAL, composeCascade, composeLockup, type LockupInput, type LockupWord } from './lockup.js';
+import { CASCADE, EDITORIAL, HERO, composeCascade, composeLockup, type LockupInput, type LockupWord } from './lockup.js';
 
 registerFonts([]);
 
@@ -107,5 +107,30 @@ describe('cascade stays as measured', () => {
     const out = composeCascade({ words: 'open source wins'.split(' ').map((t, i) => ({ text: t, tier: 'normal' as const, startMs: i, endMs: i + 1, small: false })),
       look: CASCADE, box: { x: 0, y: 0, w: 600, h: 900 }, align: 'center', vAlign: 'middle', maxEmPx: 300, minEmPx: 24, seed: 1, color: '#fff' }).words;
     expect(new Set(out.map((w) => w.y)).size).toBe(3);
+  });
+});
+
+describe('hero lockup', () => {
+  const hero = (text: string, key: string, box = { x: 0, y: 0, w: 640, h: 700 }) => composeLockup({
+    words: text.split(' ').map((t, i) => ({ text: t, tier: t === key ? 'key' as const : 'normal' as const, startMs: i * 200, endMs: i * 200 + 180, small: t !== key })),
+    look: HERO, box, align: 'center', vAlign: 'middle', maxEmPx: 240, minEmPx: 30, seed: 2, color: '#ffffff', accent: null,
+  }).words;
+
+  it('sets one word two to four times bigger, everything in one face and colour', () => {
+    const out = hero('what is love?', 'love?');
+    const big = out.find((w) => w.text === 'love?')!;
+    const small = out.filter((w) => w !== big);
+    expect(new Set(out.map((w) => w.fontFamily))).toEqual(new Set(['Inter']));
+    expect(new Set(out.map((w) => w.color))).toEqual(new Set(['#ffffff']));
+    for (const w of small) {
+      expect(big.fontSizePx / w.fontSizePx).toBeGreaterThan(2);
+      expect(big.fontSizePx / w.fontSizePx).toBeLessThan(4.5);
+    }
+  });
+
+  it('narrows the ratio beside a long hero word rather than letting the small words vanish', () => {
+    const out = hero('the conversation that ends up', 'conversation', { x: 0, y: 0, w: 420, h: 700 });
+    const small = out.filter((w) => w.text !== 'conversation');
+    expect(Math.min(...small.map((w) => w.fontSizePx))).toBeGreaterThanOrEqual(29);
   });
 });
