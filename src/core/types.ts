@@ -335,8 +335,6 @@ export interface StyleOptions {
   sfxDb?: number;
   /** Select an alternate sound arrangement independently of the visual seed. */
   soundTake?: number;
-  /** Music bed: an audio file looped under the clip, ducked under the voice. [none] */
-  music?: string;
   /** With sfx: the texture layer (the folder's `text`, `type`, `typeline` files) between the big moments. On unless false. */
   sfxText?: boolean;
 }

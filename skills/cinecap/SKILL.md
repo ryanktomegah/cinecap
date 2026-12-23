@@ -241,13 +241,8 @@ readable, face-clear caption. Never approve a face collision to make text bigger
 | `--sfx [folder]` | Adaptive effects from the bundled kit or a local folder. Use named variants like `open.air.wav`. |
 | `--sound-take <n>` | Repeatable arrangement independent of captions. Audition with `cinecap sound timeline.json --sound-take 1 -o take.wav` and read the cue list from stdout. |
 | `--sfx-db <dB>` | Trim effects from −24 to +6 dB. |
-| `--music <file>` | Music bed, ducked under the voice; overlays write `<output>.sound.wav` |
 | `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
 | `--accent yellow` (or a hex) | Key-word / karaoke highlight colour instead of the one picked from the footage |
-
-## Optional local scoring
-
-With the local models and library installed, use `cinecap score clean.mp4 --picture captioned.mp4 --captions captioned.timeline.json -o mix.mp4` for matching edits of 1–120 seconds. The clean source supplies the dialogue and analysis. The captioned picture supplies video only. Keep full music by default. Use `--dramatic` for an opening impact or `--music-coverage adaptive` to permit early exits. See `scripts/sound-study/README.md` for setup and review.
 
 ## Rules
 

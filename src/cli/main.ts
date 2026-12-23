@@ -15,7 +15,6 @@ import { mixVideo } from '../mix.js';
 import { aeCaptions, aeFonts, afterEffectsScript } from '../export/aftereffects.js';
 import { fcpxml } from '../export/fcpxml.js';
 import { toSrt } from '../core/export.js';
-import { registerScore } from './score.js';
 import { ANIMATION_STYLES } from '../render/animate.js';
 
 const POSITIONS: PositionPreset[] = [
@@ -128,7 +127,7 @@ const program = new Command();
 program
   .name('cinecap')
   .description('Cinematic captions for talking-head video: word-timed, emphasis-aware, placed around the face.')
-  .version('0.2.0');
+  .version('0.3.0');
 
 program
   .command('caption', { isDefault: true })
@@ -148,7 +147,6 @@ program
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
-  .option('--music <file>', 'music bed: looped under the whole clip, faded in and out, ducked under the voice (dips while someone talks, swells in the pauses)')
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
   .option('--uppercase', 'upper-case all words')
@@ -164,7 +162,7 @@ program
   .option('--no-shadow', 'remove the soft drop shadow')
   .option('--depth <mode>', 'text behind the speaker: off, auto (big key words) or always')
   .option('--visual-director', 'direct typography and motion from the story, speech and available space')
-  .option('--visual-story <source>', 'enable visual direction with auto, off (rules only), or a matching score JSON')
+  .option('--visual-story <source>', 'enable visual direction: auto or off (the rules alone), or a story JSON for the same edit')
   .option('--no-director', 'same key-word treatment on every caption (no per-caption variety)')
   .option('--seed <n>', 'pick a different take of the per-caption variety', num(0, 1e9))
   .option('--density <share>', 'block looks (cascade): share of captions composed as a block, 0 to 1; the rest stay plain (default 0.55)', num(0, 1))
@@ -201,7 +199,6 @@ program
     if (o.font1) style.font1 = o.font1;
     if (o.font2) style.font2 = o.font2;
     if (o.color) style.colorOverride = o.color;
-    if (typeof o.music === 'string') style.music = resolve(o.music);
     if (o.accent === false) style.accentKeyWords = false;
     if (typeof o.accent === 'string') style.accentOverride = o.accent;
     if (Array.isArray(o.fx) && o.fx.length > 0) style.fx = o.fx;
@@ -315,7 +312,6 @@ with no times and it is placed between its neighbours. Then: cinecap <input> -t 
     if (!o.quiet) process.stderr.write(`✓ ${transcript.words.length} words, language ${transcript.language} → ${output}\n`);
   });
 
-registerScore(program);
 
 program
   .command('sound')

@@ -1,15 +1,11 @@
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import type { Word } from '../core/types.js';
 import { coreOf } from '../speech/text.js';
 
 const FEELINGS = ['curiosity', 'warmth', 'playfulness', 'awe', 'suspense', 'urgency', 'sadness', 'relief', 'hope', 'neutral'] as const;
 export type Feeling = typeof FEELINGS[number];
-// Match only picture labels emitted by sound-study/observe.py.
+// The closed set of picture labels a story file may carry.
 const pictures = new Map([
   ['a quiet personal interview or heartfelt conversation', 'interview'],
   ['a fast action scene or competitive sport', 'action'],
@@ -34,7 +30,7 @@ export function passages(data: unknown, durationMs: number, words: Word[]): Pass
   const plan = data as { duration?: number; story?: { beats?: unknown[] } };
   if (!plan || typeof plan.duration !== 'number' || !Number.isFinite(plan.duration) ||
       Math.abs(plan.duration * 1000 - durationMs) > 150 || !Array.isArray(plan.story?.beats) || !plan.story.beats.length) {
-    throw new Error('Expected a Cinecap score JSON with story beats from the same edit.');
+    throw new Error('Expected a story JSON with beats from the same edit.');
   }
   let last = 0;
   return plan.story.beats.map((raw) => {
@@ -53,33 +49,18 @@ export function passages(data: unknown, durationMs: number, words: Word[]): Pass
           Math.abs(w.startMs - at) <= 100 && coreOf(w.text) === focus && (w.confidence ?? 1) >= 0.55)
       : undefined;
     const picture = pictures.get(b.picture as Picture);
+    // a passage to leave alone; older story files wrote this as music: 'bare'
+    const quiet = b.quiet === true || b.music === 'bare';
     return { ...(picture && { picture }),
       ...(typeof b.motion === 'number' && b.motion >= 0 && b.motion <= 255 && { motion: b.motion }),
-      startMs, endMs, feeling: b.feeling as Feeling, quiet: b.music === 'bare',
-      ...(word && b.music !== 'bare' ? { focusMs: word.startMs } : {}) };
+      startMs, endMs, feeling: b.feeling as Feeling, quiet,
+      ...(word && !quiet ? { focusMs: word.startMs } : {}) };
   });
 }
 
-export async function readStory(source: string, input: string, durationMs: number, words: Word[],
-  log: (stage: string, detail: string) => void): Promise<Passage[]> {
-  if (source === 'off') return [];
-  if (source !== 'auto') return passages(JSON.parse(await readFile(resolve(source), 'utf8')), durationMs, words);
-  const root = process.env.CINECAP_LIBRARY || join(homedir(), 'Music', 'Cinecap-Library');
-  const python = process.env.CINECAP_PYTHON || join(root, '.venv', 'bin', 'python');
-  if (durationMs < 1000 || durationMs > 120000 || !existsSync(join(root, 'models', 'Qwen3-1.7B-Q4_K_M.gguf'))) return [];
-  const script = fileURLToPath(new URL('../../scripts/sound-study/visual.py', import.meta.url));
-  try {
-    log('visual', 'reading the emotional arc with the local story model');
-    const output = await new Promise<string>((accept, reject) => {
-      const child = execFile(python, [script, root, input], { timeout: 240000 }, (err, stdout) => {
-        if (err) reject(err);
-        else accept(stdout);
-      });
-      child.stdin!.on('error', reject).end(JSON.stringify(words));
-    });
-    return passages(JSON.parse(output), durationMs, words);
-  } catch {
-    log('visual', 'local story unavailable, using transcript and shot cues');
-    return [];
-  }
+/** The story a person supplies for this edit; `auto` and `off` leave the director to its rules. */
+export async function readStory(source: string, _input: string, durationMs: number, words: Word[],
+  _log: (stage: string, detail: string) => void): Promise<Passage[]> {
+  if (source === 'off' || source === 'auto') return [];
+  return passages(JSON.parse(await readFile(resolve(source), 'utf8')), durationMs, words);
 }

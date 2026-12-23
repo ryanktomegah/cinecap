@@ -292,11 +292,11 @@ export async function measureSource(ffmpeg: string, path: string): Promise<Sourc
 
 /** Shared by burn, overlay and audio auditions. Only decode the recipes selected for this edit. */
 export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource: boolean) {
-  const { sfx, music, sfxDb } = timeline.style;
+  const { sfx, sfxDb } = timeline.style;
   const files = sfx ? sfxFiles(typeof sfx === 'string' ? sfx : undefined) : {};
   const names = new Set(Object.keys(files));
   const families = new Set([...names].map((n) => n.split('.')[0]!));
-  const levels = hasSource && (sfx || music) ? await measureSource(ffmpeg, timeline.video.path) : { voiceDb: 0, momentary: [] };
+  const levels = hasSource && sfx ? await measureSource(ffmpeg, timeline.video.path) : { voiceDb: 0, momentary: [] };
   const cues = sfx ? arrangeSound(timeline, sfxCues(timeline, families), names, levels) : [];
   if (sfxDb != null && (!Number.isFinite(sfxDb) || sfxDb < -24 || sfxDb > 6)) throw new Error('sfxDb must be between -24 and 6');
   const info = await analyzeSounds(ffmpeg, cues.flatMap((cue) => files[cue.kind]?.flat() ?? []));
@@ -309,7 +309,7 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
     open.atMs = Math.max(open.atMs, ...peaks);
   }
   const kept = open && !directed ? cues.filter((c) => c === open || c.atMs >= open.atMs + TEXT_GAP_MS) : cues;
-  return { files, cues: kept.sort((a, b) => a.atMs - b.atMs), info, voiceDb: levels.voiceDb, music, sfxDb };
+  return { files, cues: kept.sort((a, b) => a.atMs - b.atMs), info, voiceDb: levels.voiceDb, sfxDb };
 }
 
 /** Measure the same bandwidth and both channels that listeners hear. Mono summing
@@ -349,8 +349,6 @@ export function soundInfo(x: Float32Array, sr: number, channels = 1): SoundInfo 
   const gain = Math.min(16, 0.55 / peak, 10 ** (NORM_DBFS / 20) / Math.sqrt(best / size));
   return { peakMs: Math.round(at * 1000 / (sr * channels)), gain };
 }
-
-export const BED_LUFS = -24;
 
 // Both the FFmpeg renderer and the local scorer use these exact take, pitch and sync decisions.
 export function soundPlays(
@@ -393,18 +391,15 @@ export function soundPlays(
 }
 
 /**
- * ffmpeg pieces that mix the cues, the music bed and the voice (when `voice` names its input
- * label) into [aout]. `firstInput` is the index the first added input will get.
- *
- * The bed loops for the whole clip, fades in and out, and is ducked under the voice by a
- * sidechain compressor keyed on it: it dips while someone speaks and swells back in the pauses,
- * as in the reference edits (bed ~7 dB under the voice in the gaps).
+ * ffmpeg pieces that mix the cues and the voice (when `voice` names its input label) into
+ * [aout]. `firstInput` is the index the first added input will get. `stem` makes the sounds
+ * alone, levelled to sit beside the untouched source in an editor.
  */
 export function sfxMix(
   cues: SfxCue[],
   files: Record<string, string[][]>,
   o: {
-    fromMs: number; durMs: number; firstInput: number; voice: string | null; music?: string; voiceKeyOnly?: boolean;
+    fromMs: number; durMs: number; firstInput: number; voice: string | null; stem?: boolean;
     /** From analyzeSounds; a file without one plays from its start at unit gain. */
     info?: Record<string, SoundInfo>;
     voiceDb?: number;
@@ -414,9 +409,9 @@ export function sfxMix(
   const fmt = STEREO;
   const voiceDb = o.voiceDb ?? 0;
   // A stem goes next to unadjusted dialogue in the editor.
-  const stemGain = o.voiceKeyOnly ? 10 ** (-voiceDb / 20) : 1;
+  const stemGain = o.stem ? 10 ** (-voiceDb / 20) : 1;
   const plays = soundPlays(cues, files, o);
-  if (plays.length === 0 && !o.music) return null;
+  if (plays.length === 0) return null;
   const used = [...new Set(plays.map((p) => p.file))];
   const inputs = used.flatMap((f) => ['-i', f]);
   const parts: string[] = [];
@@ -440,30 +435,9 @@ export function sfxMix(
   const voice: string[] = [];
   const leveled = fmt + (voiceDb ? `,volume=${voiceDb.toFixed(2)}dB` : '');
   const mixIns: string[] = [];
-  if (o.voice) {
-    // voiceKeyOnly (overlay stems): the voice only drives the ducking; it is not in the mix.
-    if (o.voiceKeyOnly) {
-      if (o.music) voice.push(`[${o.voice}]${leveled}[vkey]`);
-    } else {
-      voice.push(`[${o.voice}]${leveled}${o.music ? ',asplit=2[voice][vkey]' : '[voice]'}`);
-      mixIns.push('[voice]');
-    }
-  }
-  if (o.music) {
-    const dur = o.durMs / 1000;
-    const fadeOut = Math.min(0.12, dur / 4);
-    inputs.push('-stream_loop', '-1', '-i', o.music);
-    const bed =
-      `[${o.firstInput + used.length}:a]${fmt},atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS,` +
-      // High-pass first: the bed's bass muddies the voice and a phone cannot play it anyway; its
-      // level is then set on what is heard.
-      `highpass=f=120:poles=2,loudnorm=I=${BED_LUFS}:TP=-4:LRA=11,${fmt},` +
-      `afade=t=in:d=0.6,afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`;
-    if (o.voice) {
-      parts.push(`${bed}[bed0]`);
-      parts.push('[bed0][vkey]sidechaincompress=threshold=0.035:ratio=2.5:attack=20:release=450:knee=4[bed]');
-    } else parts.push(`${bed}[bed]`);
-    mixIns.push('[bed]');
+  if (o.voice && !o.stem) {
+    voice.push(`[${o.voice}]${leveled}[voice]`);
+    mixIns.push('[voice]');
   }
   const seconds = o.durMs / 1000;
   if (labels.length) {

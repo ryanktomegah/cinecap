@@ -12,17 +12,13 @@ cinecap caption input.mp4 --visual-story off --no-video --timeline rules.json
 cinecap render picture.json -o replay.mp4
 ```
 
-The first command tries the [local story model](../scripts/sound-study/README.md#optional-local-story-model) for clips from 1 to 120 seconds. It uses the timed words, delivery and sampled pictures. Set `CINECAP_LIBRARY` if the model library lives outside `~/Music/Cinecap-Library` and `CINECAP_PYTHON` to override its virtual environment. If the optional model is unavailable or fails, Cinecap logs the fallback and uses transcript and scene cues. `--visual-story off` skips that model and still enables visual direction.
+The director works from the timed words, the pauses and the shots. `--visual-story off` and `auto` both use these rules alone.
 
-To share an interpretation with the sound designer, pass a score JSON containing story beats from the same edit. This also works without the model installed. Cinecap checks duration and beat order. It only moves emphasis onto a story landmark if the word matches the transcript within 100 ms with sufficient confidence. Duration alone cannot establish that two videos contain the same material.
+To supply your own reading of a clip, pass a story JSON for the same edit: `{"duration": seconds, "story": {"beats": [{"start", "end", "feeling", ...}]}}`. cinecap checks the duration and the order of the beats, and only moves emphasis onto a beat's word if that word is in the transcript at that time. A beat with `"quiet": true` is left alone.
 
 ```sh
-cinecap score input.mp4 --story on --short-form -o score.mp4
-cinecap caption input.mp4 --visual-story score.json --timeline picture.json -o picture.mp4
-cinecap score input.mp4 --story on --short-form --picture picture.mp4 --captions picture.json -o final.mp4
+cinecap caption input.mp4 --visual-story story.json --timeline picture.json -o picture.mp4
 ```
-
-The last command mixes from the original recording and copies the captioned picture. This keeps music and effects from being applied twice. Use the same transcript for all three commands when supplying corrected words.
 
 ## What changes
 

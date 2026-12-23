@@ -568,10 +568,10 @@ async function renderFrames(
   const durMs = frames * frameMs;
   // Key-word sounds: mixed under the voice in burn (inputs 0 = video, 1 = frames, 2+ = sounds).
   const hasSource = opts.mode === 'burn' ? audio !== 'none'
-    : !!(timeline.style.sfx || timeline.style.music) && !!(await probeJson(ffprobe, timeline.video.path)).audio;
-  const { files, cues, music, ...balance } = await prepareSound(ffmpeg, timeline, hasSource);
-  const mixing = cues.length > 0 || !!music;
-  const mixOptions = { fromMs, durMs, ...balance, music };
+    : !!timeline.style.sfx && !!(await probeJson(ffprobe, timeline.video.path)).audio;
+  const { files, cues, ...balance } = await prepareSound(ffmpeg, timeline, hasSource);
+  const mixing = cues.length > 0;
+  const mixOptions = { fromMs, durMs, ...balance };
   const sfx = opts.mode === 'burn' && mixing
     ? sfxMix(cues, files, { ...mixOptions, firstInput: 2, voice: hasSource ? '0:a:0' : null })
     : null;
@@ -747,16 +747,12 @@ async function renderFrames(
     const tail = stderrText.trim().split('\n').slice(-25).join('\n');
     throw new Error(`ffmpeg exited with code ${String(code)}\n${tail}\n(command: ${ffmpeg} ${args.join(' ')})`);
   }
-  if (opts.mode === 'overlay' && (cues.length > 0 || music)) {
-    // Overlays carry no audio: the sounds and the bed (ducked under the source voice, which is not
-    // in the stem) go to a stem beside the video, for the editor's timeline.
-    const key = music && hasSource ? ['-ss', (fromMs / 1000).toFixed(3), '-i', timeline.video.path] : [];
-    const stem = sfxMix(cues, files, {
-      ...mixOptions, firstInput: key.length ? 1 : 0, voice: key.length ? '0:a:0' : null, voiceKeyOnly: true,
-    });
+  if (opts.mode === 'overlay' && cues.length > 0) {
+    // Overlays carry no audio: the sounds go to a stem beside the video, for the editor's timeline.
+    const stem = sfxMix(cues, files, { ...mixOptions, firstInput: 0, voice: null, stem: true });
     if (stem) {
       const out = opts.output.slice(0, opts.output.length - extname(opts.output).length) + '.sound.wav';
-      await runFfmpeg(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...key, ...stem.inputs, '-filter_complex', stem.graph,
+      await runFfmpeg(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...stem.inputs, '-filter_complex', stem.graph,
         '-map', '[aout]', '-t', (durMs / 1000).toFixed(3), '-c:a', 'pcm_s16le', out]);
     }
   }

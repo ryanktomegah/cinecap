@@ -58,22 +58,6 @@ describe('key-word sounds', () => {
     expect(sfxMix([], files, { fromMs: 0, durMs: 1000, firstInput: 2, voice: null })).toBeNull();
   });
 
-  it('music bed: looped, high-passed, levelled, faded, ducked under the voice', () => {
-    const m = sfxMix([], {}, { fromMs: 0, durMs: 20000, firstInput: 2, voice: '0:a:0', music: '/m/bed.ogg' })!;
-    expect(m.inputs).toEqual(['-stream_loop', '-1', '-i', '/m/bed.ogg']);
-    expect(m.graph).toContain('[2:a]');
-    expect(m.graph).toContain('highpass=f=120');
-    expect(m.graph).toContain('loudnorm=I=');
-    expect(m.graph).toContain('afade=t=out:st=19.880');
-    expect(m.graph).toContain('asplit=2[voice][vkey]');
-    expect(m.graph).toContain('[bed0][vkey]sidechaincompress');
-    expect(m.graph).toContain('[voice][bed]amix=inputs=2');
-    // Overlay stem: the voice only keys the ducking, it is not mixed in.
-    const stem = sfxMix([], {}, { fromMs: 0, durMs: 20000, firstInput: 1, voice: '0:a:0', voiceKeyOnly: true, music: '/m/bed.ogg' })!;
-    expect(stem.graph).toContain('[0:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[vkey]');
-    expect(stem.graph).toContain('[bed]amix=inputs=1');
-  });
-
   it('a directed word carries its own effect and sound; fx [] keeps a key word quiet', () => {
     const ws = [word(1000, { index: 0, fx: ['glitch'] }), word(5000, { index: 1, fx: [] }), word(9000, { index: 2, tier: 'normal', fx: ['bar'] })];
     expect(sfxCues(timeline([group(1, ws)], ['invert'])).map((c) => c.kind)).toEqual(['glitch', 'whoosh']);

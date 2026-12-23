@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-22)
 
 ### New
 - **`cinecap export`: editable captions for editing apps.** From a saved timeline:
@@ -79,12 +79,6 @@
   levels to choose openings, accents, textures and endings. Includes 32 synthesized sounds
   with ten openings. Named alternatives, numbered stacks and custom layers are supported.
   The previous CC0 kit is in `assets/sfx/classic`.
-- **Local scoring.** With the optional models and library, `cinecap score` selects full-length
-  music, interprets story beats and layers effects. Use `--captions` with a timeline,
-  `--picture` for a matching render and `--dramatic` for a stronger opening.
-  `learn-sound` fits personal preferences from saved blind reviews.
-- **Music endings.** A 120 ms fade keeps the bed under the last words. Use
-  `score --music-coverage adaptive` for early exits or voice-only passages.
 - **Audio auditions.** `cinecap sound` makes a WAV and prints cue JSON. `--sound-take`
   changes sound choices independently of the visual seed. `--sfx-db` trims the effects.
   Word-level `sound` overrides remain available for manual direction.
@@ -97,8 +91,16 @@
   none), overriding `style.fx`: put each effect, and its sound, on the one word it fits, then
   `cinecap render` the timeline. All effects on every key word reads as noise; one per idea reads
   as editing.
-- **`--music <file>`: music bed.** Looped under the clip, faded in and out, bass cut, levelled and
-  ducked under the voice by a sidechain compressor. Overlays write sounds and bed to `<output>.sound.wav`.
+### Removed
+- **Music is out.** cinecap adds sound effects, and leaves music to you. The `--music` bed and the
+  experimental `cinecap score` and `learn-sound` commands, with their Python scripts, are gone.
+  They were on `main` after 0.2.0 and never in a release; the last commit that has them is
+  `fa5d59a`. `--visual-story auto` now uses the director's rules alone (it could call the
+  scorer's optional story model before); a story JSON is still accepted.
+
+## 0.2.0 (2026-12-20)
+
+### New
 - **Captions keep clear of products, props and logos.** A small object detector (NanoDet-Plus,
   Apache-2.0) finds phones, bottles, laptops, screens and similar objects once per shot, and
   captions are kept off them. An eye-catch map (U²-Net-p, Apache-2.0) makes captions prefer calm
