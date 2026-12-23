@@ -129,8 +129,9 @@ If the user, or their editor, will finish the video in another app, save the edi
   or `--to premiere` for an `.srt` they can upgrade to graphics (one style for all the text).
 - Any editor: `--overlay` gives a transparent captions-only video to lay over the footage.
 
-Say plainly which of these have been opened in the real app and which have not: the files follow
-each vendor's documented format, and the first import is the test.
+Say plainly that none of these has been opened in the real app by cinecap's maintainers. They
+are checked against files the apps wrote themselves and against published measurements (see
+"How these were checked" in the README), and the first import is still the test.
 
 ### More than one look in a video
 

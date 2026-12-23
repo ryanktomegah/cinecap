@@ -121,6 +121,28 @@ cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
 | Any editor | `--overlay` writes a transparent captions-only `.mov` to lay over the footage | Move, scale, trim, grade; not retype |
 | cinecap itself | edit `edit.json` (words, colours, positions, times) and run `cinecap render edit.json -o out.mp4` | Fully |
 
+How these were checked. cinecap's maintainers do not have these apps, so the exports are checked
+against what the apps themselves write and against published measurements, and none has been
+opened in the real app by us yet:
+
+- **Final Cut Pro:** the file is valid against Apple's FCPXML DTD, and every element and
+  attribute in it also appears in projects exported by Final Cut. A title is placed by the
+  baseline of its text and sized in Final Cut's 1080-high title space (pixels x 1080 / frame
+  height), as two open-source exporters measured against Final Cut renders, upright and wide.
+- **DaVinci Resolve:** Resolve's own FCPXML exports use the same title element, the same
+  position unit (percent of frame height) and the same font, size, colour, bold and italic
+  attributes, so those are what the file carries. How Resolve scales a font size on import is
+  not something we could confirm.
+- **After Effects:** the script uses the same calls, in the same order, as the widely used
+  Lottie importer for After Effects, and it runs in a test stand-in that only allows documented
+  calls. A face is looked up under both of its names (the static font's and the variable font's).
+- **Premiere Pro:** people who tested its XML import report that it drops text generators, and
+  its own text graphics are stored as an opaque block Adobe does not document. Hence the two
+  routes above.
+
+If you open one of these in the real app and something is off, an issue with a screenshot is the
+most useful thing you can send.
+
 Not sure which look fits? `cinecap looks talk.mp4` draws every look on a frame of your own video,
 numbered, in one image (`talk.looks.jpg`). `cinecap looks talk.mp4 --reel` makes a video instead:
 the whole recording, a different look in each section, each announced by a title card and a

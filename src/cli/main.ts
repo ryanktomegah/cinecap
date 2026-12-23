@@ -401,15 +401,16 @@ program
       const output = resolve(o.output ?? `${stem}.jsx`);
       await writeFile(output, afterEffectsScript(timeline, video));
       say(`✓ ${captions.length} captions, ${words} words → ${output}`);
-      say(`  In After Effects: File > Scripts > Run Script File. Fonts to install first: ${aeFonts(captions).join(', ')}`);
+      say(`  In After Effects: File > Scripts > Run Script File. Fonts it uses: ${aeFonts(captions).join(', ')}`);
+      say('  The font files are in cinecap\'s assets/fonts folder (free, SIL Open Font License); the script finds each face under either of its names.');
       say('  For Premiere Pro: import the After Effects project into Premiere (Dynamic Link) to use the composition there.');
     } else if (o.to === 'finalcut' || o.to === 'resolve') {
       const output = resolve(o.output ?? `${stem}.fcpxml`);
       await writeFile(output, fcpxml(timeline, { videoPath: video }));
       say(`✓ ${captions.length} captions, ${words} words as titles → ${output}`);
       say(o.to === 'finalcut' ? '  In Final Cut Pro: File > Import > XML.' : '  In DaVinci Resolve: File > Import > Timeline, and choose the .fcpxml file.');
-      say(`  Fonts to install first: ${[...new Set(captions.flatMap((c) => c.words.map((w) => w.family)))].sort().join(', ')}`);
-      say('  Titles are placed by their centre; check the first few against the cinecap render and nudge if needed.');
+      say(`  Fonts to install first: ${[...new Set(captions.flatMap((c) => c.words.map((w) => w.family)))].sort().join(', ')} (in cinecap's assets/fonts folder)`);
+      say('  Each title sits on its word\'s baseline, sized for the project. Compare the first few with the cinecap render.');
     } else {
       const output = resolve(o.output ?? `${stem}.srt`);
       await writeFile(output, toSrt(timeline.groups.filter((g) => g.words.length > 0) as unknown as CaptionGroup[]));

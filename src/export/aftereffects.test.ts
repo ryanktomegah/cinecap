@@ -2,7 +2,7 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, Timeline } from '../core/types.js';
-import { aeCaptions, aeFonts, afterEffectsScript, postScriptName } from './aftereffects.js';
+import { aeCaptions, aeFonts, afterEffectsScript, fontCandidates, postScriptName } from './aftereffects.js';
 
 const word = (index: number, text: string, over: Partial<LaidOutWord> = {}): LaidOutWord => ({
   text, tier: 'normal', startMs: 1000 + index * 300, endMs: 1250 + index * 300, x: 100 + index * 90, y: 500, width: 80, ascent: 40, descent: 10,
@@ -23,7 +23,7 @@ const tl = timeline([
 ]);
 
 /** A stand-in for After Effects: records what the script builds. Only documented calls exist. */
-function fakeAfterEffects() {
+function fakeAfterEffects(installed?: Set<string>) {
   const layers: any[] = [];
   const prop = (store: any, key: string) => ({
     get value() { return store[key]; },
@@ -33,7 +33,7 @@ function fakeAfterEffects() {
   const layer = (kind: string, text?: string) => {
     const l: any = { kind, name: '', inPoint: 0, outPoint: 0, parent: null, doc: { text, font: 'Default', fontSize: 36 }, pos: null, opacityKeys: [] as any[] };
     l.property = (name: string) => {
-      if (name === 'Source Text') return { get value() { return { ...l.doc }; }, setValue: (d: any) => { l.doc = d; } };
+      if (name === 'Source Text') return { get value() { return { ...l.doc }; }, setValue: (d: any) => { l.doc = installed && !installed.has(d.font) ? { ...d, font: 'Default' } : { ...d }; } };
       if (name === 'ADBE Transform Group') return { property: (p: string) => (p === 'ADBE Position' ? prop(l, 'pos') : p === 'ADBE Opacity' ? { setValueAtTime: (t: number, v: number) => l.opacityKeys.push([t, v]) } : null) };
       throw new Error(`unknown property ${name}`);
     };
@@ -94,6 +94,28 @@ describe('After Effects export', () => {
     expect(garden.outPoint).toBe(3.4);
     expect(garden.opacityKeys.length).toBeGreaterThanOrEqual(3);
     expect(ae.alerts[0]).toMatch(/2 captions, 5 words/);
+  });
+
+  it('finds a face under either of its names: the static font or cinecap\'s variable font', () => {
+    expect(fontCandidates('Besley', 400, 'normal')).toEqual(['Besley-Regular', 'BesleyRoman-Regular']);
+    expect(fontCandidates('Besley', 700, 'italic')).toEqual(['Besley-BoldItalic', 'BesleyItalic-Bold']);
+    expect(fontCandidates('Playfair Display', 600, 'italic')).toEqual(['PlayfairDisplay-SemiBoldItalic', 'PlayfairDisplayItalic-SemiBold']);
+    expect(fontCandidates('Inter', 700, 'italic')).toEqual(['Inter-BoldItalic', 'InterItalic-BoldItalic']);
+    expect(fontCandidates('Inter', 700, 'normal')).toEqual(['Inter-Bold']);
+    expect(fontCandidates('Anton', 400, 'normal')).toEqual(['Anton-Regular']);
+
+    // a machine with the variable files installed
+    const ae = fakeAfterEffects(new Set(['InterItalic-BoldItalic', 'BesleyRoman-Regular']));
+    vm.runInNewContext(afterEffectsScript(tl), ae.sandbox);
+    const fonts = new Set(ae.layers.filter((l) => l.kind === 'text').map((l) => l.doc.font));
+    expect([...fonts].sort()).toEqual(['BesleyRoman-Regular', 'InterItalic-BoldItalic']);
+    expect(ae.alerts[0]).not.toContain('not installed');
+
+    // a machine with neither: the script says which faces are missing
+    const bare = fakeAfterEffects(new Set());
+    vm.runInNewContext(afterEffectsScript(tl), bare.sandbox);
+    expect(bare.alerts[0]).toContain('not installed');
+    expect(bare.alerts[0]).toContain('Besley-Regular');
   });
 
   it('survives awkward text and a missing video', () => {

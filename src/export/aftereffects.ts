@@ -58,6 +58,30 @@ export function postScriptName(family: string, weight: number, style: 'normal' |
   return `${family.replace(/\s+/g, '')}-${styleName}`;
 }
 
+/**
+ * The families cinecap ships as variable fonts whose named weights carry their own PostScript
+ * names (read from the font files): someone who installs those files gets "BesleyRoman-Bold",
+ * someone who installs the static fonts gets "Besley-Bold". Inter's variable italic names none;
+ * the name there follows Adobe's rule for variable fonts (prefix, hyphen, style name).
+ */
+const VARIABLE_NAMES: Record<string, { roman: string; italic: string; italicInStyle: boolean }> = {
+  Besley: { roman: 'BesleyRoman', italic: 'BesleyItalic', italicInStyle: false },
+  'Playfair Display': { roman: 'PlayfairDisplayRoman', italic: 'PlayfairDisplayItalic', italicInStyle: false },
+  Inter: { roman: 'Inter', italic: 'InterItalic', italicInStyle: true },
+};
+
+/** Every PostScript name a face may be installed under, the static font's first. */
+export function fontCandidates(family: string, weight: number, style: 'normal' | 'italic'): string[] {
+  const first = postScriptName(family, weight, style);
+  const v = VARIABLE_NAMES[family];
+  if (!v) return [first];
+  const name = WEIGHT_NAME.reduce((best, w) => (Math.abs(w[0] - weight) < Math.abs(best[0] - weight) ? w : best))[1];
+  const other = style === 'italic'
+    ? `${v.italic}-${v.italicInStyle ? (name === 'Regular' ? 'Italic' : `${name}Italic`) : name}`
+    : `${v.roman}-${name}`;
+  return [...new Set([first, other])];
+}
+
 function rgb(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return [1, 1, 1];
@@ -146,6 +170,9 @@ export function afterEffectsScript(timeline: Timeline, videoPath?: string): stri
     fps: Math.round(fps * 1000) / 1000,
     duration: Math.round(durationMs) / 1000,
     video: videoPath ?? timeline.video.path ?? '',
+    fonts: Object.fromEntries(
+      timeline.groups.flatMap((g) => g.words.map((w) => [postScriptName(w.fontFamily, w.fontWeight, w.fontStyle), fontCandidates(w.fontFamily, w.fontWeight, w.fontStyle)] as const)),
+    ),
     captions,
   };
   const fonts = aeFonts(captions);
@@ -156,7 +183,8 @@ export function afterEffectsScript(timeline: Timeline, videoPath?: string): stri
 //
 // Fonts used (install them first, or After Effects substitutes its default):
 ${fonts.map((f) => `//   ${f}`).join('\n')}
-// All are free under the SIL Open Font License (fonts.google.com).
+// All are free under the SIL Open Font License: the files are in cinecap's assets/fonts folder,
+// and on fonts.google.com. Either set works: the script looks for each face under both names.
 //
 // Words marked [behind] pass behind the speaker in cinecap's own render. After Effects needs a
 // matte of the person for that (Roto Brush on a copy of the video above those layers).
@@ -180,6 +208,21 @@ ${fonts.map((f) => `//   ${f}`).join('\n')}
 
   var missing = {};
   var made = 0;
+  // A face has one name as a static font and another inside a variable font. Use the one this
+  // machine has: After Effects keeps a font it knows and swaps one it does not.
+  var chosen = {};
+  function fontFor(source, doc, name) {
+    if (chosen.hasOwnProperty(name)) return chosen[name];
+    var list = DATA.fonts[name] || [name];
+    for (var i = 0; i < list.length; i++) {
+      doc.font = list[i];
+      source.setValue(doc);
+      if (source.value.font === list[i]) { chosen[name] = list[i]; return list[i]; }
+    }
+    missing[name] = true;
+    chosen[name] = name;
+    return name;
+  }
   for (var c = 0; c < DATA.captions.length; c++) {
     var cap = DATA.captions[c];
     // One null per caption: its children follow it.
@@ -193,14 +236,13 @@ ${fonts.map((f) => `//   ${f}`).join('\n')}
       layer.name = w.text + (w.behind ? ' [behind]' : '');
       var source = layer.property('Source Text');
       var doc = source.value;
-      doc.font = w.font;
+      doc.font = fontFor(source, doc, w.font);
       doc.fontSize = w.size;
       doc.fillColor = w.color;
       doc.applyStroke = false;
       doc.tracking = w.tracking;
       doc.justification = ParagraphJustification.LEFT_JUSTIFY;
       source.setValue(doc);
-      if (source.value.font !== w.font) missing[w.font] = true;
       var transform = layer.property('ADBE Transform Group');
       // Point text is placed by the start of its baseline, which is how cinecap places a word.
       transform.property('ADBE Position').setValue([w.x, w.y]);

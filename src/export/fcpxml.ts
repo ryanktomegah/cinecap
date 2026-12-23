@@ -2,20 +2,32 @@
 // recording on the timeline and every word above it as a title (live text: retype, restyle, move,
 // retime). Written from Apple's FCPXML reference; validated against Apple's DTD.
 //
-// What the format documents, and what it does not:
-//  - a title's text, font, face, size, colour, kerning, and fades: documented (text-style,
-//    adjust-blend with fadeIn / fadeOut);
+// Where each choice comes from:
+//  - a title's text, font, face, size, colour, kerning and fades: Apple's reference (text-style,
+//    adjust-blend with fadeIn / fadeOut), and the same elements in projects Final Cut exported;
 //  - position: adjust-transform, in percent of the frame HEIGHT on both axes, from the centre,
-//    y up (Apple's reference; measured the same in portrait);
-//  - where exactly the built-in Basic Title draws its baseline, and how its font size maps to
-//    pixels, are not documented. A title is placed by its centre here, with the middle of the
-//    text taken as 0.35 em above the baseline. Expect to nudge.
+//    y up (Apple's reference). DaVinci Resolve writes the same unit in its own FCPXML exports
+//    (a clip moved 556 px in a 1080-high timeline is written -51.4815), and writes
+//    anchor="0 0" scale="1 1" beside it, so those are written here too;
+//  - what the position places: the BASELINE of the title's first line, at the point its
+//    alignment names (the middle of the line for centred text). Not documented by Apple; two
+//    open-source exporters measured it against Final Cut renders, in both orientations;
+//  - font size: titles are authored in a 1080-high space that Final Cut scales to the project,
+//    so a size is written as pixels x 1080 / frame height (same two measurements: at 1920 high,
+//    a title's em comes out 1920/1080 times its fontSize). Kerning is in the same unit.
+// Resolve's own exports carry font, fontSize, fontColor, bold, italic, alignment and stroke, and
+// no fontFace: bold and italic are written as flags as well as in the face name.
 import type { Timeline } from '../core/types.js';
 import { aeCaptions, type AeCaption } from './aftereffects.js';
 
 const BASIC_TITLE = '.../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti';
-/** Where the visual middle of a line of text sits above its baseline, in em. */
-export const TEXT_MIDDLE_EM = 0.35;
+/** The height of the space Final Cut's titles are authored in; sizes scale from it to the project. */
+export const TITLE_SPACE_HEIGHT = 1080;
+
+/** A size in the video's pixels as a title's fontSize (or kerning). */
+export function titleUnits(px: number, frameHeight: number): number {
+  return (px * TITLE_SPACE_HEIGHT) / frameHeight;
+}
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -63,9 +75,10 @@ export function fcpxml(timeline: Timeline, opts: FcpxmlOptions = {}): string {
       const length = Math.max(1, frames(w.out) - from);
       if (from >= total) return;
       id++;
-      // centre of the word, as percent of the frame height from the middle of the frame, y up
+      // the middle of the word's baseline, as percent of the frame height from the centre, y up
       const x = ((w.x + w.width / 2 - width / 2) / height) * 100;
-      const y = ((height / 2 - (w.y - TEXT_MIDDLE_EM * w.size)) / height) * 100;
+      const y = ((height / 2 - w.y) / height) * 100;
+      const size = titleUnits(w.size, height);
       const fadeIn = w.fade.length && w.fade[0]![1] === 0 ? frames(w.fade.find(([, v]) => v === 100)![0] - w.fade[0]![0]) : 0;
       const last = w.fade[w.fade.length - 1];
       const fadeOut = last && last[1] === 0 && w.fade.length >= 2 ? frames(last[0] - w.fade[w.fade.length - 2]![0]) : 0;
@@ -77,9 +90,9 @@ export function fcpxml(timeline: Timeline, opts: FcpxmlOptions = {}): string {
       titles.push(
         `          <title ref="r3" lane="${k + 1}" offset="${time(from)}" start="${titleStart}" duration="${time(length)}" name="${esc(w.text)}${w.behind ? ' [behind]' : ''}">\n` +
         `            <text><text-style ref="ts${id}">${esc(w.text)}</text-style></text>\n` +
-        `            <text-style-def id="ts${id}"><text-style font="${esc(w.family)}" fontSize="${n(w.size)}" fontFace="${faceName(w.weight, w.italic)}" fontColor="${n(r)} ${n(g)} ${n(b)} 1"` +
-        `${w.weight >= 600 ? ' bold="1"' : ''}${w.italic ? ' italic="1"' : ''}${w.tracking ? ` kerning="${n((w.tracking / 1000) * w.size)}"` : ''} alignment="center"/></text-style-def>\n` +
-        `            <adjust-transform position="${n(x)} ${n(y)}"/>\n` +
+        `            <text-style-def id="ts${id}"><text-style font="${esc(w.family)}" fontSize="${n(size)}" fontFace="${faceName(w.weight, w.italic)}" fontColor="${n(r)} ${n(g)} ${n(b)} 1"` +
+        `${w.weight >= 600 ? ' bold="1"' : ''}${w.italic ? ' italic="1"' : ''}${w.tracking ? ` kerning="${n((w.tracking / 1000) * size)}"` : ''} alignment="center"/></text-style-def>\n` +
+        `            <adjust-transform position="${n(x)} ${n(y)}" anchor="0 0" scale="1 1"/>\n` +
         (fades.length ? `            <adjust-blend><param name="amount">${fades.join('')}</param></adjust-blend>\n` : '') +
         `          </title>`,
       );
@@ -90,8 +103,8 @@ export function fcpxml(timeline: Timeline, opts: FcpxmlOptions = {}): string {
 <!DOCTYPE fcpxml>
 <fcpxml version="1.10">
   <resources>
-    <format id="r1" name="FFVideoFormat${height}p" frameDuration="${num}/${den}s" width="${width}" height="${height}" colorSpace="1-1-1 (Rec. 709)"/>
-    <asset id="r2" name="${esc(path.split('/').pop() ?? 'video')}" start="0s" duration="${time(total)}" hasVideo="1" format="r1"${timeline.video.hasAudio === false ? '' : ' hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"'}>
+    <format id="r1" frameDuration="${num}/${den}s" width="${width}" height="${height}" colorSpace="1-1-1 (Rec. 709)"/>
+    <asset id="r2" name="${esc(path.split('/').pop() ?? 'video')}" start="0s" duration="${time(total)}" hasVideo="1" format="r1"${timeline.video.hasAudio === false ? '' : ' hasAudio="1"'} videoSources="1"${timeline.video.hasAudio === false ? '' : ' audioSources="1" audioChannels="2" audioRate="48000"'}>
       <media-rep kind="original-media" src="${esc(url)}"/>
     </asset>
     <effect id="r3" name="Basic Title" uid="${BASIC_TITLE}"/>
@@ -101,7 +114,7 @@ export function fcpxml(timeline: Timeline, opts: FcpxmlOptions = {}): string {
       <project name="${esc(name)}">
         <sequence format="r1" duration="${time(total)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
           <spine>
-            <asset-clip ref="r2" offset="0s" start="0s" duration="${time(total)}" name="${esc(path.split('/').pop() ?? 'video')}">
+            <asset-clip ref="r2" offset="0s" start="0s" duration="${time(total)}" name="${esc(path.split('/').pop() ?? 'video')}" tcFormat="NDF">
 ${titles.join('\n')}
             </asset-clip>
           </spine>

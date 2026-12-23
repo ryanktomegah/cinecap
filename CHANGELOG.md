@@ -6,9 +6,11 @@
 - **`cinecap export`: editable captions for editing apps.** From a saved timeline:
   `--to aftereffects` writes a script that rebuilds the captions as live text, one text layer per
   word (typeface, size, colour, tracking, position, timing, fade) under one null per caption, and
-  reports any font that is not installed. `--to finalcut` writes an FCPXML 1.10 project, valid
-  against Apple's DTD: the recording with one title per word above it. `--to resolve` writes the
-  same file for DaVinci Resolve's timeline import. `--to premiere` writes an `.srt` to upgrade to
+  finds each face under either of its names (static or variable font). `--to finalcut` writes an
+  FCPXML 1.10 project, valid against Apple's DTD: the recording with one title per word above it,
+  each placed by its baseline and sized in Final Cut's 1080-high title space, as measured by
+  others against Final Cut renders. `--to resolve` writes the same file for DaVinci Resolve's
+  timeline import; it carries the attributes Resolve's own exports use. `--to premiere` writes an `.srt` to upgrade to
   graphics in Premiere (Adobe documents no file that carries per-word styled text on its own; the
   After Effects composition is the full route). Words that pass behind the speaker are marked,
   since those apps need their own matte for that.
