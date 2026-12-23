@@ -51,7 +51,7 @@ npm install --global .
 cinecap --help
 ```
 
-The first run downloads the whisper model (`small`, 466 MB) into `~/.cache/cinecap/models`. The face, text and person-matte models ship in `assets/models/` (about 29 MB).
+The first run downloads the speech model (whisper `large-v3-turbo`, quantized, 574 MB) into `~/.cache/cinecap/models`. The face, text and person-matte models ship in `assets/models/` (about 29 MB).
 
 ## Use it with your AI agent
 

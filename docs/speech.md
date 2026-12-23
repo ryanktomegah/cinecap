@@ -24,8 +24,18 @@ per word. Public API (`src/speech/index.ts`):
    into `~/.cache/cinecap/models` (override with `cacheDir` or `$CINECAP_CACHE_DIR`). Streamed to a
    `.part` file with progress on stderr, size-checked against `content-length`, then renamed into
    place, so an interrupted download never leaves a half model. A path to a `.bin` is used as is.
-   Default model: `small` (multilingual, 466 MB).
-3. **whisper.cpp**: one process at a time (an in-process queue serialises concurrent calls).
+   Default model: `large-v3-turbo-q5_0` (multilingual, 574 MB): about the size of `small`, faster
+   than it on Apple Silicon and far better at hearing words. `-m small` is the lighter choice for
+   slow CPU-only machines.
+3. **whisper.cpp**, text only (`-nt`), in pieces cut at pauses. Asked for text and timestamps at
+   once, whisper hears worse: on one 27 s clip `small` wrote "strange raining" for "strength
+   training" and Turbo dropped every capital and stop, while both wrote it perfectly with text
+   only. So the text is decoded alone and DTW times each token. Text-only decoding advances in
+   blind 30 s steps, so the audio is cut first (`planChunks`: the longest pause between 14 s and
+   28 s into each piece) and each piece is primed with the last 28 words of the one before, which
+   keeps sentences and style continuous across the cut. A piece that still comes back with no
+   punctuation is decoded once more behind a short punctuated primer in its language. One
+   process at a time (an in-process queue serialises concurrent calls).
 4. **Words** from the full JSON tokens (`whisperJson.ts`), then **energy refinement** (`refine.ts`),
    then **normalisation** (`normalize.ts`: sorted, ≥ 60 ms per word when room allows, `end ≤ next start`).
 5. **Cache**: `~/.cache/cinecap/transcripts/<key>.json`, key = sha256(size + first 4 MB + last 4 MB of the

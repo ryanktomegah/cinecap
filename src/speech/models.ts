@@ -4,7 +4,11 @@ import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
-export const DEFAULT_MODEL = 'small';
+/**
+ * Turbo, quantized: about the size of `small` (574 MB against 488 MB), faster than it on Apple
+ * Silicon and far better at hearing words. `-m small` remains for slow, CPU-only machines.
+ */
+export const DEFAULT_MODEL = 'large-v3-turbo-q5_0';
 export const MODEL_BASE_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main';
 
 /** whisper.cpp `--dtw` presets (alignment heads per model). */

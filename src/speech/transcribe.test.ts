@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { cacheKey, parseWav, transcribe, vocabPrompt } from './transcribe.js';
+import { CHUNK, cacheKey, parseWav, planChunks, transcribe, unpunctuated, vocabPrompt, wavBytes } from './transcribe.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'cinecap-transcribe-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -69,6 +69,41 @@ describe('vocabPrompt', () => {
   });
 });
 
+describe('planChunks', () => {
+  const pause = (startMs: number, ms: number) => ({ startMs, endMs: startMs + ms });
+  it('leaves a clip that fits one window whole', () => {
+    expect(planChunks([pause(9000, 500)], 27000)).toEqual([0, 27000]);
+    expect(planChunks([], CHUNK.maxMs + 1000)).toEqual([0, CHUNK.maxMs + 1000]);
+  });
+  it('cuts in the middle of the longest pause in reach, never past the window', () => {
+    const cuts = planChunks([pause(15000, 300), pause(21000, 1000), pause(26000, 400), pause(47000, 600)], 60000);
+    expect(cuts).toEqual([0, 21500, 47300, 60000]);
+    for (let i = 1; i < cuts.length; i++) expect(cuts[i]! - cuts[i - 1]!).toBeLessThanOrEqual(CHUNK.maxMs + 1500);
+  });
+  it('falls back to a short dip, then to an early pause, then to a blind cut', () => {
+    expect(planChunks([], 60000, [pause(20000, 80)])[1]).toBe(20040);
+    expect(planChunks([pause(6000, 400)], 60000)[1]).toBe(6200);
+    expect(planChunks([], 60000)[1]).toBe(CHUNK.maxMs);
+  });
+});
+
+describe('unpunctuated', () => {
+  const words = (t: string) => t.split(' ').map((text) => ({ text }));
+  it('spots a long stretch with no punctuation at all', () => {
+    expect(unpunctuated(words('when do you struggle for meaning um maybe when things are going really well'))).toBe(true);
+    expect(unpunctuated(words('When do you struggle for meaning? Maybe when things are going really well.'))).toBe(false);
+    expect(unpunctuated(words('just a few words'))).toBe(false);
+  });
+});
+
+describe('wavBytes', () => {
+  it('writes a WAV that parseWav reads back', () => {
+    const { pcm, sampleRate } = parseWav(wavBytes(Int16Array.from([0, 5, -5, 32767]), 16000));
+    expect(sampleRate).toBe(16000);
+    expect([...pcm]).toEqual([0, 5, -5, 32767]);
+  });
+});
+
 describe('transcribe', () => {
   it('fails clearly on a missing file', async () => {
     await expect(transcribe(join(dir, 'missing.mp4'))).rejects.toThrow(/not found/);
@@ -106,7 +141,7 @@ describe('transcribe', () => {
     const t = await transcribe(fixture, { cacheDir: process.env.CINECAP_CACHE_DIR });
     expect(t.language).toBe('en');
     expect(t.words.length).toBeGreaterThan(50);
-    expect(t.meta).toMatchObject({ model: 'small', dtw: 'small' });
+    expect(t.meta).toMatchObject({ model: 'large-v3-turbo-q5_0', dtw: 'large.v3.turbo' });
     t.words.forEach((w, i) => {
       expect(w.endMs - w.startMs).toBeGreaterThanOrEqual(60);
       const next = t.words[i + 1];

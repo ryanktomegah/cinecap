@@ -20,7 +20,7 @@ company is called; you do. Follow the steps below in order and don't skip the tr
 cinecap --version
 ```
 
-If that fails, install it (tell the user first: whisper.cpp's `small` speech model, 466 MB, is
+If that fails, install it (tell the user first: whisper.cpp's Turbo speech model, 574 MB, is
 downloaded on the first run):
 
 ```bash
