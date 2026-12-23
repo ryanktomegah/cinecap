@@ -9,6 +9,9 @@
   footage. Glue words cut on and heavy words fade in as they are spoken. Big words can pass behind
   the speaker like in the other looks. The rules were measured on professionally edited short-form
   videos (docs/lockups.md). `--seed` gives another arrangement of the same phrases.
+- **`editorial`: a second block look** (`-p editorial`). Linking words in a bold sans at one steady
+  size, meaning words in a large serif italic, the first of them in red; the whole block fades up
+  and rises together and later words cut on inside it.
 - **Blocks and rests.** In a block look only some captions are composed: a number, a question, a
   strong ending, the opening and the close. The others stay small plain lines that swap with no
   animation, so the blocks land. `--density 0..1` sets the share (default 0.55; 1 composes every

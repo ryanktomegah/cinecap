@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { registerFonts } from './fonts.js';
-import { CASCADE, composeCascade, type LockupInput, type LockupWord } from './lockup.js';
+import { CASCADE, EDITORIAL, composeCascade, composeLockup, type LockupInput, type LockupWord } from './lockup.js';
 
 registerFonts([]);
 
@@ -61,5 +61,51 @@ describe('cascade lockup', () => {
     const { words } = composeCascade(input('We built a wearable that tracks strength training', 'training', { box: { x: 0, y: 0, w: 260, h: 600 } }));
     const small = words.filter((w) => w.fontFamily === 'Besley');
     expect(Math.min(...small.map((w) => w.fontSizePx))).toBeGreaterThanOrEqual(20);
+  });
+});
+
+describe('editorial lockup', () => {
+  const words = (text: string, keys: string[]): LockupWord[] =>
+    text.split(' ').map((t, i) => ({ text: t, tier: keys.includes(t) ? 'key' : 'normal', startMs: i * 200, endMs: i * 200 + 180, small: !keys.includes(t) }));
+  const ed = (text: string, keys: string[], over: Partial<LockupInput> = {}) => composeLockup({
+    words: words(text, keys), look: EDITORIAL, box: { x: 0, y: 0, w: 700, h: 900 }, align: 'center', vAlign: 'middle',
+    maxEmPx: 260, minEmPx: 24, smallEmPx: 48, seed: 3, color: '#ffffff', accent: '#F2262B', ...over,
+  });
+
+  it('sets linking words in the sans and key words in the serif italic, the first italic line in the accent', () => {
+    const out = ed('the single greatest skill you can develop', ['greatest', 'skill', 'develop']).words;
+    const of = (t: string) => out.find((w) => w.text === t)!;
+    expect(of('single').fontFamily).toBe('Poppins');
+    expect(of('greatest').fontFamily).toBe('Playfair Display');
+    expect(of('greatest').fontStyle).toBe('italic');
+    expect(of('greatest').y).toBe(of('skill').y); // two key words share a line
+    expect(of('greatest').color).toBe('#F2262B');
+    expect(of('develop').color).toBe('#ffffff');
+    expect(of('develop').fontSizePx).toBeGreaterThan(of('greatest').fontSizePx);
+  });
+
+  it('keeps the linking words at one steady size, block after block', () => {
+    const a = ed('the single greatest skill you can develop', ['greatest', 'skill', 'develop']).words;
+    const b = ed('it is hard to do research', ['research']).words;
+    const glue = (ws: typeof a) => [...new Set(ws.filter((w) => w.fontFamily === 'Poppins').map((w) => Math.round(w.fontSizePx)))];
+    expect(glue(a)).toHaveLength(1);
+    expect(glue(b)).toHaveLength(1);
+    expect(Math.abs(glue(a)[0]! - 48)).toBeLessThanOrEqual(3);
+    expect(Math.abs(glue(b)[0]! - 48)).toBeLessThanOrEqual(3);
+  });
+
+  it('wraps a long run of linking words instead of shrinking it', () => {
+    const out = ed('I had this long conversation with my friend Demis', ['Demis'], { box: { x: 0, y: 0, w: 420, h: 900 } }).words;
+    const glue = out.filter((w) => w.fontFamily === 'Poppins');
+    expect(new Set(glue.map((w) => w.y)).size).toBeGreaterThanOrEqual(2);
+    for (const w of out) expect(w.x + w.width).toBeLessThanOrEqual(421);
+  });
+});
+
+describe('cascade stays as measured', () => {
+  it('still gives each heavy word its own line', () => {
+    const out = composeCascade({ words: 'open source wins'.split(' ').map((t, i) => ({ text: t, tier: 'normal' as const, startMs: i, endMs: i + 1, small: false })),
+      look: CASCADE, box: { x: 0, y: 0, w: 600, h: 900 }, align: 'center', vAlign: 'middle', maxEmPx: 300, minEmPx: 24, seed: 1, color: '#fff' }).words;
+    expect(new Set(out.map((w) => w.y)).size).toBe(3);
   });
 });

@@ -16,7 +16,7 @@ import {
 } from '../core/types.js';
 import { hasItalic, registerFonts, resolveFace, resolveFamily, type ResolvedFace } from './fonts.js';
 import { faceMetrics, measureEm } from './measure.js';
-import { CASCADE, composeCascade } from './lockup.js';
+import { LOCKUP_LOOKS, composeLockup } from './lockup.js';
 import { bindsForward, clauseEnd, looksFrench, noBreakBetween, prepareTokens, type Token } from './text.js';
 import { clearRect, depthCandidate, fieldFromMattes, slideBlock, speakerFor, tuck, type PersonField, type Speaker, type TuckResult, type WordInk } from './depth.js';
 
@@ -1187,14 +1187,24 @@ function lockupLayout(input: GroupLayoutInput, tokens: Token[]): { words: LaidOu
   if (tokens.length === 0) return null;
   const short = Math.min(video.width, video.height);
   const portrait = video.height > video.width;
-  const lock = composeCascade({
-    words: tokens.map((t) => ({ text: t.text.replace(/[.,;:]+(["”’»)]*)$/u, '$1') || t.text, tier: t.tier, startMs: t.startMs, endMs: t.endMs, small: t.tier === 'minor' })),
-    look: CASCADE,
+  const look = LOCKUP_LOOKS[style.lockup as keyof typeof LOCKUP_LOOKS];
+  if (!look) return null;
+  const heavyAt = tokens.map((t) => (look.heavyTier === 'key' ? t.tier === 'key' : t.tier !== 'minor'));
+  // A block needs a word to carry it: with none marked, the last content word does.
+  if (!heavyAt.includes(true)) {
+    let k = tokens.length - 1;
+    while (k > 0 && tokens[k]!.tier === 'minor') k--;
+    heavyAt[k] = true;
+  }
+  const lock = composeLockup({
+    words: tokens.map((t, k) => ({ text: t.text.replace(/[.,;:]+(["”’»)]*)$/u, '$1') || t.text, tier: t.tier, startMs: t.startMs, endMs: t.endMs, small: !heavyAt[k] })),
+    look,
     box: { x: region.x * video.width, y: region.y * video.height, w: region.w * video.width, h: region.h * video.height },
     align: region.align,
     vAlign: region.vAlign,
     maxEmPx: (portrait ? 0.27 : 0.17) * short * (style.scale ?? 1),
     minEmPx: 0.03 * short,
+    smallEmPx: baseSizePx(video, style),
     seed: phraseSeed(style.seed ?? 0, tokens.map((t) => t.text).join(' ')),
     color: style.colorOverride ?? input.baseColor,
     accent: style.colorOverride || !style.accentKeyWords ? null : input.accentColor ?? null,
@@ -1204,7 +1214,7 @@ function lockupLayout(input: GroupLayoutInput, tokens: Token[]): { words: LaidOu
   const ink = lock.words.map((w) => {
     const face: ResolvedFace = { family: w.fontFamily, weight: w.fontWeight, style: w.fontStyle };
     const m = measureEm(face, w.text);
-    const heavy = w.fontFamily === CASCADE.heavy.family;
+    const heavy = w.fontFamily === look.heavy.family;
     if (style.depth === 'always' || (style.depth === 'auto' && heavy && w.fontSizePx >= 0.6 * biggest)) w.depth = 'behind';
     return inkOf(w.text, face, (w.letterSpacingPx ?? 0) / w.fontSizePx, w.fontSizePx, m.inkAscent * w.fontSizePx, m.inkDescent * w.fontSizePx);
   });

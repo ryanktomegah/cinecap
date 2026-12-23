@@ -287,9 +287,15 @@ export interface StyleOptions {
   /**
    * Compose each caption as one typographic block instead of lines of text (docs/lockups.md).
    * 'cascade': heavy words sized by their width, small glue words in the gaps, staggered lines.
+   * 'editorial': bold sans linking words, large serif italic meaning words, stacked.
    * 'none' on a caption of a lockup look: this one stays a plain line (a rest).
    */
-  lockup?: 'cascade' | 'none';
+  lockup?: 'cascade' | 'editorial' | 'none';
+  /**
+   * How a block arrives. 'words': each meaning word fades in as it is spoken. 'block': the whole
+   * block fades up and rises once, and later words cut on inside it. ['words']
+   */
+  lockupMotion?: 'words' | 'block';
   /**
    * In a lockup look, the share of captions composed as blocks; the others stay plain so the
    * blocks land (src/visual/rhythm.ts). 1 = every caption that can be, 0 = none. [0.55]

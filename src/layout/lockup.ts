@@ -28,8 +28,22 @@ export interface LockupLook {
   heavy: LockupFace;
   /** The glue words. */
   small: LockupFace;
-  /** Small-word size as a share of the block's median heavy size. */
+  /** Which words are set in the meaning face: every content word, or only the key words. */
+  heavyTier: 'content' | 'key';
+  /** Most meaning words on one line (1 = each takes its own line). */
+  heavyRun: number;
+  /** Glue-word size as a share of the block's median meaning-word size. */
   smallScale: number;
+  /** Most glue words on one line, and the widest such a line may be (share of the block). */
+  smallRun: number;
+  smallWidth: number;
+  /** Every glue line at one size (a steady voice), instead of each fitted on its own. */
+  smallEven: boolean;
+  /** Share of the block width the payoff line and the other meaning lines aim for: [least, spread]. */
+  heroShare: [number, number];
+  otherShare: [number, number];
+  /** Which meaning line takes the accent colour: the payoff, or the first one. */
+  accentOn: 'hero' | 'first';
   /** Gap between a line's x-height top and the baseline above, as a share of the block width. */
   lead: number;
   /** How far line centres step sideways, as shares of the block width (smallest to largest). */
@@ -42,11 +56,44 @@ export interface LockupLook {
 export const CASCADE: LockupLook = {
   heavy: { family: 'Inter', weight: 700, italic: true, track: -0.055 },
   small: { family: 'Besley', weight: 400, italic: false, track: -0.03 },
+  heavyTier: 'content',
+  heavyRun: 1,
   smallScale: 0.36,
+  smallRun: 3,
+  smallWidth: 0.6,
+  smallEven: false,
+  heroShare: [0.82, 0.14],
+  otherShare: [0.46, 0.22],
+  accentOn: 'hero',
   lead: 0.014,
   stagger: [0.05, 0.1, 0.17],
   flip: 0.6,
 };
+
+/**
+ * The editorial stack: the roles of the two faces swap. Linking words are a bold geometric sans
+ * at a steady size; the meaning words are a high-contrast serif italic, larger, and the last of
+ * them is the biggest thing in the block. The first italic line takes the accent.
+ */
+export const EDITORIAL: LockupLook = {
+  heavy: { family: 'Playfair Display', weight: 600, italic: true, track: -0.035 },
+  small: { family: 'Poppins', weight: 700, italic: false, track: -0.02 },
+  heavyTier: 'key',
+  heavyRun: 2,
+  smallScale: 0.5,
+  smallRun: 4,
+  smallWidth: 0.9,
+  smallEven: true,
+  heroShare: [0.86, 0.12],
+  otherShare: [0.62, 0.16],
+  accentOn: 'first',
+  lead: 0.02,
+  stagger: [0.03, 0.07, 0.12],
+  flip: 0.5,
+};
+
+export const LOCKUP_LOOKS = { cascade: CASCADE, editorial: EDITORIAL } as const;
+export type LockupName = keyof typeof LOCKUP_LOOKS;
 
 export interface LockupWord {
   text: string;
@@ -68,6 +115,8 @@ export interface LockupInput {
   maxEmPx: number;
   /** Smallest em in px a small word may get. */
   minEmPx: number;
+  /** Looks with a steady glue size (`smallEven`): that size in px, the same in every block. */
+  smallEmPx?: number;
   seed: number;
   color: string;
   accent?: string | null;
@@ -168,44 +217,63 @@ interface Piece {
 const shown = (text: string, f: LockupFace) => (f.uppercase ? text.toUpperCase() : text);
 
 /**
- * Compose a phrase as a cascading stack. Each heavy word takes a line of its own; runs of glue
- * words share a small line. Returns placed words in px, fitted inside the box.
+ * Compose a phrase as one block. Meaning words take a line each (or share one, up to
+ * `look.heavyRun`); runs of glue words share a small line. Returns placed words in px, fitted
+ * inside the box.
  */
-export function composeCascade(input: LockupInput): Lockup {
+export function composeLockup(input: LockupInput): Lockup {
   const { words, look, box } = input;
   if (words.length === 0) return { words: [], bbox: { x: box.x, y: box.y, w: 0, h: 0 }, fit: 1 };
   const random = rng(input.seed);
   const heavyFace = resolveFace(look.heavy.family, look.heavy.weight, look.heavy.italic);
   const smallFace = resolveFace(look.small.family, look.small.weight, look.small.italic);
 
-  // 1. Pieces: one per heavy word, one per run of glue words (at most three to a run).
-  const pieces: Piece[] = [];
+  // 1. Pieces: meaning words take a line each (or share one, up to heavyRun); a run of glue words
+  //    is wrapped into small lines by count and by width, once its size is known.
+  const piece = (from: number, to: number, small: boolean): Piece => {
+    const spec = small ? look.small : look.heavy;
+    const face = small ? smallFace : heavyFace;
+    const text = words.slice(from, to).map((w) => shown(w.text, spec)).join(' ');
+    return { from, to, small, text, face, spec, em: 0, prof: profile(face, text, spec.track), x: 0, baseline: 0 };
+  };
+  const heavy: Piece[] = [];
+  const glueRuns: Array<[number, number]> = [];
   for (let i = 0; i < words.length; ) {
     const small = words[i]!.small;
     let j = i + 1;
-    if (small) while (j < words.length && words[j]!.small && j - i < 3) j++;
-    const spec = small ? look.small : look.heavy;
-    const face = small ? smallFace : heavyFace;
-    const text = words.slice(i, j).map((w) => shown(w.text, spec)).join(' ');
-    pieces.push({ from: i, to: j, small, text, face, spec, em: 0, prof: profile(face, text, spec.track), x: 0, baseline: 0 });
+    while (j < words.length && words[j]!.small === small && (small || j - i < look.heavyRun)) j++;
+    if (small) glueRuns.push([i, j]);
+    else heavy.push(piece(i, j, false));
     i = j;
   }
-  const heavy = pieces.filter((p) => !p.small);
   // A phrase of glue words only is set as one heavy line: there is nothing to hang it on.
   if (heavy.length === 0) {
-    const text = words.map((w) => shown(w.text, look.heavy)).join(' ');
-    pieces.splice(0, pieces.length, { from: 0, to: words.length, small: false, text, face: heavyFace, spec: look.heavy, em: 0, prof: profile(heavyFace, text, look.heavy.track), x: 0, baseline: 0 });
-    heavy.push(pieces[0]!);
+    glueRuns.length = 0;
+    heavy.push(piece(0, words.length, false));
   }
+  let pieces: Piece[] = [];
+  const build = (smallEm: number) => {
+    const glue: Piece[] = [];
+    for (const [a, b] of glueRuns) {
+      for (let i = a; i < b; ) {
+        let j = i + 1;
+        while (j < b && j - i < look.smallRun && piece(i, j + 1, true).prof.width * smallEm <= look.smallWidth * W) j++;
+        glue.push(piece(i, j, true));
+        i = j;
+      }
+    }
+    pieces = [...heavy, ...glue].sort((p, q) => p.from - q.from);
+  };
 
   // 2. Sizes from width. The payoff (last key word, else the last heavy word) fills the block; the
   //    others take a smaller share, and neighbours are pushed apart when they come out alike.
-  const keyed = heavy.filter((p) => p.to - p.from === 1 && words[p.from]!.tier === 'key');
+  const keyed = heavy.filter((p) => words.slice(p.from, p.to).some((w) => w.tier === 'key'));
   const hero = keyed[keyed.length - 1] ?? heavy[heavy.length - 1]!;
   const cap = { hero: 0.46 * W, other: 0.3 * W, floor: 0.15 * W };
   let prev = 0;
   for (const p of heavy) {
-    const share = p === hero ? 0.82 + 0.14 * random() : 0.46 + 0.22 * random();
+    const [least, spread] = p === hero ? look.heroShare : look.otherShare;
+    const share = least + spread * random();
     let em = (share * W) / p.prof.width;
     em = Math.min(p === hero ? cap.hero : cap.other, Math.max(cap.floor, em));
     if (prev > 0 && p !== hero) {
@@ -247,7 +315,12 @@ export function composeCascade(input: LockupInput): Lockup {
   const lead = look.lead * W;
   const place = (smallEm: number) => {
     const random2 = rng(input.seed ^ 0x9e3779b9);
-    for (const p of pieces) if (p.small) p.em = Math.min(smallEm, (0.6 * W) / p.prof.width);
+    build(smallEm);
+    for (const p of pieces) if (p.small) p.em = Math.min(smallEm, (look.smallWidth * W) / p.prof.width);
+    if (look.smallEven) {
+      const even = Math.min(...pieces.filter((p) => p.small).map((p) => p.em), Infinity);
+      for (const p of pieces) if (p.small) p.em = even;
+    }
     const floor = new Float32Array(COLS).fill(-Infinity);
     let lastBase = 0;
     let lastCentre = W / 2;
@@ -287,11 +360,20 @@ export function composeCascade(input: LockupInput): Lockup {
   };
   let smallEm = median * look.smallScale;
   place(smallEm);
-  // Small words that would land under the readable floor are enlarged and the block set again.
-  const need = input.minEmPx / fitScale();
-  if (smallEm < need) {
-    smallEm = Math.min(need, median * 0.6);
-    place(smallEm);
+  if (look.smallEven && input.smallEmPx) {
+    // A steady glue size: the same px in every block, whatever the block was scaled by. The scale
+    // depends on the glue size in turn, so settle it over a few passes.
+    for (let pass = 0; pass < 3; pass++) {
+      smallEm = Math.min(Math.max(input.smallEmPx, input.minEmPx) / fitScale(), median * 0.8);
+      place(smallEm);
+    }
+  } else {
+    // Small words that would land under the readable floor are enlarged and the block set again.
+    const need = input.minEmPx / fitScale();
+    if (smallEm < need) {
+      smallEm = Math.min(need, median * 0.6);
+      place(smallEm);
+    }
   }
 
   // 4. Fit into the box and place it.
@@ -303,6 +385,7 @@ export function composeCascade(input: LockupInput): Lockup {
   const by = input.vAlign === 'top' ? box.y : input.vAlign === 'bottom' ? box.y + box.h - blockH : box.y + (box.h - blockH) / 2;
 
   const round = (v: number) => Math.round(v * 100) / 100;
+  const accented = look.accentOn === 'first' ? heavy[0]! : hero;
   const out: LaidOutWord[] = [];
   pieces.forEach((p, li) => {
     const fm = faceMetrics(p.face);
@@ -329,7 +412,7 @@ export function composeCascade(input: LockupInput): Lockup {
         fontWeight: p.face.weight,
         fontStyle: p.face.style,
         fontSizePx: round(em),
-        color: p === hero && input.accent ? input.accent : input.color,
+        color: p === accented && input.accent ? input.accent : input.color,
         line: li,
         index: i,
         decoration: 'none',
@@ -341,3 +424,6 @@ export function composeCascade(input: LockupInput): Lockup {
   });
   return { words: out, bbox: { x: round(bx), y: round(by), w: round(blockW), h: round(blockH) }, fit: Math.min(1, scale / natural) };
 }
+
+/** The cascading stack (kept as a named entry point). */
+export const composeCascade = composeLockup;

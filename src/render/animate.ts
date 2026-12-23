@@ -109,6 +109,10 @@ const SLAM = {
 /** Ghost words carry at most this much of the entrance blur while waiting (soft, not smeared). */
 const GHOST_BLUR_EM = 0.02;
 
+/** A block that arrives whole: fade, and a rise of this many em of its smallest word. */
+export const BLOCK_FADE_MS = 560;
+export const BLOCK_RISE_MS = 660;
+export const BLOCK_RISE_EM = 0.8;
 /** Heavy words of a lockup fade in over this long. */
 export const LOCKUP_FADE_MS = 300;
 
@@ -289,6 +293,20 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
       break;
     }
     case 'fade': {
+      if (style.lockup && style.lockup !== 'none' && style.lockupMotion === 'block') {
+        // Measured on stacked blocks: one fade and one rise for the whole block, decelerating, and
+        // each later word cuts on inside it at whatever strength the block has reached.
+        let first = Number.POSITIVE_INFINITY;
+        let small = Number.POSITIVE_INFINITY;
+        for (const w of group.words) {
+          first = Math.min(first, wordAppearMs(w, group));
+          small = Math.min(small, w.fontSizePx);
+        }
+        const bt = tMs - first;
+        s.opacity = quadOut(bt / BLOCK_FADE_MS);
+        s.dy = BLOCK_RISE_EM * small * (1 - cubicOut(bt / BLOCK_RISE_MS));
+        break;
+      }
       if (style.lockup && style.lockup !== 'none') {
         // Measured on composed blocks: glue words cut on, heavy words reach full ink in about nine
         // frames at 30 fps along 1 − (1 − t)², in place.

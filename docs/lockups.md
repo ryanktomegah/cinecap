@@ -51,6 +51,16 @@ The first lockup, `composeCascade`, is the cascading stack:
 
 The same phrase with a different seed gives a different, equally valid arrangement.
 
+## The editorial stack
+
+`EDITORIAL` swaps the roles of the two faces. Linking words (everything that is not a key word)
+are a bold geometric sans at one steady size, the look's base size, in every block; a long run of
+them wraps onto another line instead of shrinking. Key words are a high-contrast serif italic,
+two to a line at most; the last key line is the payoff and fills the block, and the first takes
+the accent (red by default). The block arrives whole (`lockupMotion: 'block'`): one fade over
+560 ms and one decelerating rise of 0.8 em of its smallest word, with later words cutting on
+inside it, as measured.
+
 ## In the pipeline
 
 `style.lockup: 'cascade'` makes `layoutGroup` call the composer instead of the line breaker.

@@ -79,6 +79,21 @@ describe('wordState timing windows', () => {
     expect(at(heavy, LOCKUP_FADE_MS)).toBe(1);
   });
 
+  it('a block that arrives whole fades and rises once; later words cut on inside it', () => {
+    const block: StyleOptions = { ...DEFAULT_STYLE, animation: 'fade', lockup: 'editorial', lockupMotion: 'block', upcoming: 'hidden' };
+    const a = word({ startMs: 1000, endMs: 1300, index: 0, fontSizePx: 50 });
+    const b = word({ startMs: 2200, endMs: 2500, index: 1, fontSizePx: 150 });
+    const g = group([a, b], 1000, 4000);
+    const early = wordState(block, a, g, 1000 - LEAD_MS + 100);
+    expect(early.opacity).toBeGreaterThan(0.2);
+    expect(early.opacity).toBeLessThan(0.5);
+    expect(early.dy).toBeGreaterThan(5); // still below its place
+    expect(wordState(block, b, g, 1500).visible).toBe(false); // not spoken yet
+    const late = wordState(block, b, g, 2200);
+    expect(late.opacity).toBe(1); // the block finished its fade long ago
+    expect(late.dy).toBeCloseTo(0, 3);
+  });
+
   it('the lead never pulls a word before its group starts', () => {
     expect(wordAppearMs(w0, g)).toBe(1000);
     expect(wordAppearMs(w1, g)).toBe(1500 - LEAD_MS);
