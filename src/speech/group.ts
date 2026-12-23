@@ -22,6 +22,8 @@ export type GroupWordsOptions = Partial<GroupingOptions> & {
   language?: string;
   /** A page shown for less than this costs extra (merged or re-split when possible). [700] */
   minLifeMs?: number;
+  /** Prefer breaks where the last word has time to resolve before the next page. */
+  minTailMs?: number;
   /** Longest pause a filler-only stretch may bridge to join its neighbour. [1500] */
   bridgeMs?: number;
 };
@@ -213,6 +215,11 @@ export function groupWords(words: Word[], opts: GroupWordsOptions = {}): Caption
       // flashing by is worse still (linear)
       const short = Math.max(0, 1 - Math.max(0, life) / minLife);
       cost += count === 1 ? SHORT_LIFE_COST * short : SHORT_LIFE_COST * short * short;
+    }
+    if (j < n && opts.minTailMs && opts.minTailMs > 0) {
+      // Moving the break is safer than showing the next word early or delaying it.
+      const available = words[j]!.startMs - words[j - 1]!.startMs;
+      cost += 12 * Math.max(0, 1 - available / opts.minTailMs) ** 2;
     }
     // size
     if (count < minWords) cost += count === 1 ? 4 : 2 * (minWords - count);

@@ -166,7 +166,7 @@ describe('entrances settle to rest', () => {
 
 describe('group exit', () => {
   for (const a of ANIMATION_STYLES) {
-    const fadeOnly = a === 'float' || a === 'slam' || a === 'focus';
+    const fadeOnly = a === 'float' || a === 'slam' || a === 'focus' || a === 'press';
     it(`${a}: ${fadeOnly ? 'fades in place' : 'fades, shrinks and drifts up'} over the last ${EXIT_MS} ms`, () => {
       const w = word({ startMs: 1000, endMs: 1400 });
       const g = group([w], 1000, 3000);

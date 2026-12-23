@@ -9,7 +9,19 @@ import { coreOf } from '../speech/text.js';
 
 const FEELINGS = ['curiosity', 'warmth', 'playfulness', 'awe', 'suspense', 'urgency', 'sadness', 'relief', 'hope', 'neutral'] as const;
 export type Feeling = typeof FEELINGS[number];
+// Match only picture labels emitted by sound-study/observe.py.
+const pictures = new Map([
+  ['a quiet personal interview or heartfelt conversation', 'interview'],
+  ['a fast action scene or competitive sport', 'action'],
+  ['a screen recording of an app or digital technology', 'screen'],
+  ['a playful colorful cartoon or comedy', 'comedy'],
+  ['a studio product advertisement or a machine', 'product'],
+  ['a live performance or a celebration', 'live'],
+] as const);
+type Picture = typeof pictures extends Map<infer K, unknown> ? K : never;
 export interface Passage {
+  picture?: ReturnType<typeof pictures.get>;
+  motion?: number;
   startMs: number;
   endMs: number;
   feeling: Feeling;
@@ -40,7 +52,10 @@ export function passages(data: unknown, durationMs: number, words: Word[]): Pass
       ? words.find((w) => w.startMs >= startMs && w.startMs < endMs &&
           Math.abs(w.startMs - at) <= 100 && coreOf(w.text) === focus && (w.confidence ?? 1) >= 0.55)
       : undefined;
-    return { startMs, endMs, feeling: b.feeling as Feeling, quiet: b.music === 'bare',
+    const picture = pictures.get(b.picture as Picture);
+    return { ...(picture && { picture }),
+      ...(typeof b.motion === 'number' && b.motion >= 0 && b.motion <= 255 && { motion: b.motion }),
+      startMs, endMs, feeling: b.feeling as Feeling, quiet: b.music === 'bare',
       ...(word && b.music !== 'bare' ? { focusMs: word.startMs } : {}) };
   });
 }

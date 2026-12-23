@@ -116,6 +116,7 @@ export function refineWithSilences(
   const snapped = new Array<boolean>(raw.length).fill(false);
   const ends: Array<number | null> = raw.map((w) => w.endMs);
   const biases: number[] = [];
+  const forward = new Map<number, Silence>();
 
   // A silence "belongs" before word i when it ends near (or covers) word i's onset and starts
   // after the previous word's onset (so the previous word had time to be spoken).
@@ -147,6 +148,7 @@ export function refineWithSilences(
     // a punctuation-anchored snap is a one-word DTW shift, not its usual lateness: don't let it
     // skew the bias applied to every other word
     if (best.endMs >= s - lookback) biases.push(s - best.endMs);
+    if (best.endMs > s) forward.set(i, best);
     starts[i] = best.endMs;
     snapped[i] = true;
   }
@@ -154,6 +156,17 @@ export function refineWithSilences(
   const sortedBias = biases.filter((b) => b >= 0).sort((a, b) => a - b);
   const median = sortedBias.length >= 3 ? sortedBias[Math.floor(sortedBias.length / 2)]! : 0;
   const bias = Math.min(150, Math.max(0, median));
+  // A late DTW marker can fall just inside the *start* of a long pause.
+  // Undo a forward snap only when this recording's measured latency puts
+  // the word back into voiced time, with room for both neighbouring words.
+  for (const [i, pause] of forward) {
+    if (i === 0 || pause.endMs - pause.startMs < 400 || raw[i]!.endMs !== null) continue;
+    const corrected = raw[i]!.startMs - bias;
+    if (corrected >= starts[i - 1]! + 60 && corrected <= pause.startMs - 60) {
+      starts[i] = raw[i]!.startMs;
+      snapped[i] = false;
+    }
+  }
   if (bias > 0) {
     for (let i = 0; i < raw.length; i++) {
       if (snapped[i]) continue;

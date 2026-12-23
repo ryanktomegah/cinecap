@@ -34,6 +34,7 @@ import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 import { directEffects } from './render/fx-director.js';
 import { sampleBackdrop } from './render/backdrop.js';
 import { adaptInk, composeVisual, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
+import { selectDirection } from './visual/direction.js';
 import { readStory } from './visual/story.js';
 
 export interface LlmConfig {
@@ -176,6 +177,10 @@ export async function getTranscript(job: TranscriptJob): Promise<{ transcript: T
         prompt: vocab || undefined,
         onProgress: (p) => job.progress?.('transcribe', p),
       });
+  if (!job.transcript && raw.meta?.verificationFailed) log('speech', 'Turbo verification failed, using the primary transcript');
+  if (!job.transcript && Array.isArray(raw.meta?.changes)) {
+    log('speech', raw.meta.changes.length + ' phrase corrections using ' + raw.meta.verifier);
+  }
   // A transcript written by `cinecap transcribe --fix` lists its fixes in meta.fixes: passing the
   // same fix again on caption is a no-op, not a "matched nothing" error.
   const done = new Set(Array.isArray(raw.meta?.fixes) ? (raw.meta.fixes as unknown[]).map(String) : []);
@@ -247,7 +252,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   // while the subtitles and transcript keep a single, uninterrupted cue.
   const words = transcript.words.filter((w) => w.startMs < scene.video.durationMs && w.endMs > 0)
     .map((w) => ({ ...w, startMs: Math.max(0, w.startMs), endMs: Math.min(w.endMs, scene.video.durationMs) }));
-  const grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language }), scene.video.durationMs, job.fromMs, job.toMs);
+  const grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language, minTailMs: visual ? 240 : undefined }), scene.video.durationMs, job.fromMs, job.toMs);
   const emphasised = await emphasis.assign(grouped, transcript.language, { maxKeyWords: grouping.maxKeyWords });
   // Director: a treatment per caption from its content (number, punchline, question, aside),
   // turned into per-caption style overrides by the preset. The user's own flags still win.
@@ -263,6 +268,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
 
   const story = visual ? await readStory(job.visualStory ?? 'auto', input, scene.video.durationMs, words, log) : [];
   const plan = visual ? planVisual(groups, transcript.language, story) : undefined;
+  const direction = plan && !job.preset ? selectDirection(groups, story, scene, transcript.language) : undefined;
+  if (direction) log('visual', direction.look + ' at ' + direction.wordsPerSecond.toFixed(1) + ' words/s');
   if (plan) log('visual', story.length ? `${story.length} story passages` : 'transcript and shot cues');
   const placements = planCaptionPlacement(plan?.map(p => p.group) ?? groups, scene, style.position, {
     safeArea: style.safeArea,
@@ -275,7 +282,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const visualGroups = placements.map((p) => p.group);
   const editorial = visual && !job.preset && style.position === 'auto';
   const regions = placements.map((p) => editorial ? editorialRegion(p.region, scene) : p.region);
-  const choices = plan && placements.map((p, i) => composeVisual(plan[p.sourceIndex]!, regions[i]!, scene, !!job.preset));
+  const choices = plan && placements.map((p, i) => composeVisual(plan[p.sourceIndex]!, regions[i]!, scene, !!job.preset, direction));
   const layoutOpts = {
     language: transcript.language,
     groupStyles: choices ? choices.map(c => mergePartial(c.style, job.style)) :
@@ -297,7 +304,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     const trials = timeline.groups.map((g, i) => {
       const current = choices[i]!;
       if (g.placement === 'body' && current.decision.fit === 'tight') {
-        const body = composeVisual(plan[placements[i]!.sourceIndex]!, g.region, scene, !!job.preset);
+        const body = composeVisual(plan[placements[i]!.sourceIndex]!, g.region, scene, !!job.preset, direction);
         if (body.decision.fit !== 'tight') return body;
       }
       if (readingSize(g) >= floor) return undefined;
@@ -362,6 +369,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     timeline.mattes = ref;
   }
 
+  if (direction) timeline.direction = direction;
   if (choices) {
     timeline.groups.forEach((g, i) => { g.visual = choices[i]!.decision; });
     if (!job.preset && !job.style?.stroke && !job.style?.shadow && !style.textBg.enabled &&

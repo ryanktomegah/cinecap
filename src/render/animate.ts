@@ -44,6 +44,7 @@ export const ANIMATION_STYLES: readonly AnimationStyle[] = [
   'float',
   'slam',
   'focus',
+  'press',
 ];
 
 /** Entrance duration per style and tier (ms). Key words get a slightly longer, stronger entrance. */
@@ -58,6 +59,7 @@ export const ENTER_MS: Record<AnimationStyle, Record<Tier, number>> = {
   highlight: { minor: 140, normal: 160, key: 180 },
   float: { minor: 280, normal: 320, key: 380 },
   slam: { minor: 140, normal: 160, key: 200 },
+  press: { minor: 120, normal: 165, key: 240 },
   focus: { minor: 110, normal: 150, key: 240 },
 };
 
@@ -108,7 +110,7 @@ const SLAM = {
 const GHOST_BLUR_EM = 0.02;
 
 /** Styles whose exit is a plain fade (the reel's calm looks); the others also shrink and drift. */
-const FADE_ONLY_EXIT: ReadonlySet<AnimationStyle> = new Set(['float', 'slam', 'focus']);
+const FADE_ONLY_EXIT: ReadonlySet<AnimationStyle> = new Set(['float', 'slam', 'focus', 'press']);
 
 const EXIT_SCALE = 0.04;
 const EXIT_DRIFT_EM = 0.08;
@@ -281,7 +283,9 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
       break;
     }
     case 'fade': {
-      s.opacity = cubicOut(dt / ENTER_MS.fade[tier]);
+      const remaining = Math.max(1, (group.animationEndMs ?? group.endMs) - appear);
+      const duration = style.editorial ? Math.min(ENTER_MS.fade[tier], remaining * 0.45) : ENTER_MS.fade[tier];
+      s.opacity = cubicOut(dt / duration);
       break;
     }
     case 'bounce': {
@@ -334,6 +338,14 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
       s.blur = FLOAT.blurEm * em * (1 - expoOut(dt / FLOAT.focusMs[tier], 6));
       s.opacity = cubicOut(dt / FLOAT.opacityMs[tier]);
       if (tier === 'key') s.scale = lerp(FLOAT.keyScaleFrom, 1, e);
+      break;
+    }
+    case 'press': {
+      // Land before a short page disappears. A cut only changes the placement.
+      const remaining = Math.max(1, (group.animationEndMs ?? group.endMs) - appear);
+      const p = clamp01(dt / Math.min(ENTER_MS.press[tier], remaining * 0.62));
+      s.scale = lerp(tier === 'key' ? 0.78 : 0.92, 1, cubicOut(p));
+      s.opacity = smoothstep(0, 0.52, p);
       break;
     }
     case 'focus': {

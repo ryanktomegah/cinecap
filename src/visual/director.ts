@@ -1,9 +1,10 @@
 // Decide meaning once per spoken group. A cut may change the fit, never the emphasis clock.
-import type { CaptionGroup, LaidOutGroup, Region, SceneAnalysis, StyleOptions, Timeline, VisualDecision, Word } from '../core/types.js';
+import type { CaptionGroup, LaidOutGroup, Region, SceneAnalysis, StyleOptions, Timeline, VisualDecision, VisualDirection, Word } from '../core/types.js';
 import { ghostKey, type Backdrop } from '../render/contrast.js';
 import { isClockTime, isStatWord } from '../speech/director.js';
 import { MINOR_EN, MINOR_FR } from '../speech/lexicon.js';
 import { coreOf, endsSentence } from '../speech/text.js';
+import { palettes } from './direction.js';
 import type { Feeling, Passage } from './story.js';
 
 type Intent = Pick<VisualDecision, 'role' | 'evidence'> & { feeling: Feeling };
@@ -19,7 +20,7 @@ const clues: Array<[Feeling, RegExp]> = [
   ['hope', /^(hope|dream|freedom|strength|courage|espoir|rêve|liberté|force)$/],
 ];
 
-function readLine(g: CaptionGroup, language: string, prior?: Word, beat?: Passage): Intent {
+function readLine(g: CaptionGroup, language: string, prior?: Word, beat?: Passage, next?: Word): Intent {
   const words = g.words.map((w) => coreOf(w.text));
   const bilingual = /^(en|fr)\b/i.test(language);
   // Read across a page break only inside an uninterrupted phrase.
@@ -31,7 +32,8 @@ function readLine(g: CaptionGroup, language: string, prior?: Word, beat?: Passag
   const question = g.treatment === 'question' || g.words.some((w) => w.text.includes('?'));
   const context = [prefix, ...words];
   const clue = bilingual ? clues.find(([, re]) => words.some((s, i) =>
-    re.test(s) && !context.slice(Math.max(0, i - 2), i + 1).some((x) => /^(not|never|no|pas|sans|jamais)$|n't$/.test(x)))) : undefined;
+    re.test(s) && !/^(heart rate|strength training|force physique)$/.test(s + ' ' + (words[i + 1] ?? coreOf(next?.text ?? ''))) &&
+    !context.slice(Math.max(0, i - 2), i + 1).some((x) => /^(not|never|no|pas|sans|jamais)$|n't$/.test(x)))) : undefined;
   const feeling = beat && (beat.quiet || beat.feeling !== 'neutral') ? beat.feeling : clue?.[0] ?? (question ? 'curiosity' : 'neutral');
   const evidence = beat && (beat.quiet || beat.feeling !== 'neutral' || beat.focusMs !== undefined) ? 'story' : clue ? 'word' : 'phrasing';
   if (beat?.quiet || g.words.some(w => /\*[^*]+\*/.test(w.text)) || g.treatment === 'aside' || feeling === 'sadness') return { role: 'quiet', feeling, evidence };
@@ -63,7 +65,7 @@ export function planVisual(groups: CaptionGroup[], language: string, story: Pass
       story.find(b => g.words.some(w => w.startMs === b.focusMs)) ??
       story.find(b => b.startMs <= (g.startMs + g.endMs) / 2 && b.endMs > (g.startMs + g.endMs) / 2);
     const prior = groups[i - 1]?.words.at(-1);
-    const intent = readLine(g, language, prior, passage);
+    const intent = readLine(g, language, prior, passage, groups[i + 1]?.words[0]);
     const pause = prior ? (g.words[0]?.startMs ?? g.startMs) - prior.endMs : 0;
     if (intent.role === 'speech' && soft.has(intent.feeling) &&
         (i === groups.length - 1 || (pause > 450 && prior && endsSentence(prior.text)))) intent.role = 'reflection';
@@ -98,13 +100,13 @@ export function planVisual(groups: CaptionGroup[], language: string, story: Pass
       if (w.tier === 'key' && (minor?.has(coreOf(w.text)) || bilingualConnector(w, language))) return { ...w, tier: 'normal' as const };
       return w;
     });
-    return { group: { ...g, words }, intent, restrained, phraseLines };
+    return { group: { ...g, words }, intent, restrained, phraseLines, pause, motion: passage?.motion ?? 0 };
   });
 }
 
 type Plan = ReturnType<typeof planVisual>[number];
 
-export function composeVisual(plan: Plan, region: Region, scene: SceneAnalysis, explicitPreset: boolean) {
+export function composeVisual(plan: Plan, region: Region, scene: SceneAnalysis, explicitPreset: boolean, direction?: VisualDirection) {
   const { group, intent, restrained } = plan;
   const { role, feeling } = intent;
   const { width, height } = scene.video;
@@ -142,28 +144,49 @@ export function composeVisual(plan: Plan, region: Region, scene: SceneAnalysis, 
     const display = !cramped && !restrained && role !== 'quiet' && !!key &&
       (expressive || (terminal && !compact && group.words.length > 2));
     const isolate = display && terminal && !paired && !plan.phraseLines && group.words.length <= 6 && room >= 0.31;
-    const italic = !!key && !figure && role !== 'quiet' && (display || !!plan.phraseLines || (compact && (gentle || cramped || terminal)));
-    const weight = compact ? 550 : 700;
+    const look = direction?.look ?? (compact ? 'reflective' : 'editorial');
+    const palette = palettes[look];
+    const { weight } = palette;
+    const kinetic = look === 'kinetic';
+    const crisp = kinetic || look === 'technical';
+    const hold = key ? group.endMs - key.startMs : 0;
+    const landing = terminal && group.words.length >= 3 && !cramped && !restrained && hold >= 580;
+    const amount = role === 'figure' && !cramped && group.words.length <= 2 && plan.pause >= 300;
+    const feature = !!key && role !== 'quiet' && (!!plan.phraseLines || amount ||
+      (palette.italic ? display || (look === 'reflective' && (gentle || terminal || cramped))
+        : (expressive && hold >= 300) || (landing && (plan.pause >= 300 || key.endMs - key.startMs >= 430))));
+    const alternate = feature && !figure;
+    const stack = feature && (isolate || (feature && landing && kinetic && room >= 0.31)) && !plan.phraseLines;
     style.editorial = compact ? 'compact' : 'display';
-    style.font1 = compact ? 'Inter' : 'Poppins';
-    style.font2 = italic ? (compact ? 'Instrument Serif' : 'Playfair Display') : null;
-    style.keyItalic = italic;
-    style.keyUppercase = false;
-    style.keyOwnLine = isolate;
+    style.font1 = palette.body;
+    style.font2 = alternate ? palette.display : null;
+    style.keyItalic = alternate && palette.italic;
+    style.keyUppercase = alternate && kinetic && key.text.length <= 14;
+    style.keyOwnLine = stack;
     style.keyDecoration = 'none';
     style.depth = 'off';
     if (plan.phraseLines && !cramped) style.phraseLines = plan.phraseLines;
     style.baseSize = compact ? 0.085 : 0.03;
     style.typeScale = {
       minor: { size: 1, weight }, normal: { size: 1, weight },
-      key: { size: isolate ? (figure ? 2.55 : compact ? 2.45 : strong ? 2.1 : 1.92)
-        : role === 'quiet' ? 1 : plan.phraseLines ? 1.47
-        : italic ? (cramped ? 1.48 : 1.72) : figure ? size : 1,
-        weight: italic ? 550 : weight },
+      key: { size: role === 'quiet' ? 1 : figure ? (stack ? 2.55 : kinetic && group.words.length <= 2 ? 2.15 : size)
+        : plan.phraseLines ? 1.47 : !alternate ? 1
+        : look === 'technical' ? (stack ? 1.65 : 1.23)
+        : stack ? (compact ? 2.45 : strong || kinetic ? 2.1 : 1.92) : cramped ? 1.38 : kinetic ? 1.5 : 1.72,
+        weight: feature && crisp ? 850 : alternate ? 550 : weight },
     };
-    style.animation = 'focus';
-    style.accentKeyWords = italic && expressive && !compact && !paired;
-    style.accentOverride = '#FFE1A5';
+    // Save the large motions for actual accents and leave room to read rapid lines.
+    const rest = role === 'quiet' || rapid || (restrained && !amount);
+    const intimate = look === 'reflective' && alternate && gentle && !rapid && !restrained;
+    style.animation = rest ? 'fade' : crowded ? (intimate ? 'focus' : 'fade')
+      : kinetic ? (role === 'question' ? 'focus' : feature ? 'press' : plan.motion >= 5 ? 'slide' : 'fade')
+      : look === 'technical' ? (expressive ? 'press' : landing ? 'focus' : 'fade')
+      : look === 'playful' ? (expressive ? 'pop' : terminal ? 'float' : 'fade')
+      : role === 'question' || (role === 'reflection' && plan.pause > 300) ? 'float'
+      : strong && tense.has(feeling) && direction ? 'press'
+      : expressive || plan.phraseLines || (look === 'reflective' ? gentle : terminal) ? 'focus' : 'fade';
+    style.accentKeyWords = feature && (crisp ? expressive || landing || amount : expressive && !compact && !paired);
+    style.accentOverride = palette.accent;
     style.colorOverride = null;
     style.shadow = { enabled: true, color: '#120F19', blur: 20, opacity: 0.32 };
     style.stroke = { enabled: false, color: '#000000', width: 0 };
@@ -181,7 +204,7 @@ export function readingSize(group: LaidOutGroup): number {
 // A side interview needs a steady left edge, independent of the length of a
 // line. Inset only within the detector's box. Leave portrait placement intact.
 export function editorialRegion(r: Region, scene: SceneAnalysis): Region {
-  if (scene.video.width <= scene.video.height || r.w < 0.32 || r.h < 0.36) return r;
+  if (scene.video.width <= scene.video.height || r.w < 0.32 || r.h < 0.30) return r;
   const left = r.x + r.w <= 0.58;
   if (!left && r.x < 0.42) return r;
   return { ...r, x: r.x + 0.018, w: r.w - 0.046, align: 'left' };

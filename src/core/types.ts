@@ -208,7 +208,9 @@ export type AnimationStyle =
   /** Fast, confident entrance (scale 1.12→1, ~160 ms) for headline blocks. */
   | 'slam'
   /** Resolve from soft focus without travelling outside the placed box. */
-  | 'focus';
+  | 'focus'
+  /** Accelerate into the placed box without overshooting its edges. */
+  | 'press';
 
 /** Extra treatment of key words, on top of size/weight/font. */
 export type KeyDecoration =
@@ -423,8 +425,16 @@ export interface LaidOutGroup {
   placement?: 'body';
 }
 
+type VisualLook = 'editorial' | 'reflective' | 'kinetic' | 'technical' | 'playful';
+export interface VisualDirection {
+  look: VisualLook;
+  scores: Record<VisualLook, number>;
+  wordsPerSecond: number;
+}
+
 /** Everything the renderer needs. Pure data: can be saved as JSON and re-rendered later. */
 export interface Timeline {
+  direction?: VisualDirection;
   version: 1;
   video: VideoInfo;
   style: StyleOptions;

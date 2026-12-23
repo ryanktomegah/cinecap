@@ -7,17 +7,18 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Transcript } from '../core/types.js';
 import { DEFAULT_MODEL, defaultCacheDir, dtwPresetFor, ensureModel, isModelPath, stderrDownloadProgress, type ModelProgress } from './models.js';
+import { verifySpeech } from './verify.js';
 import { normalizeWords } from './normalize.js';
 import { envelopeDb, findSilences, refineWithSilences, silenceThreshold, type RefineReport } from './refine.js';
 import { hasDtw, parseWhisperJson, type WhisperJsonFull } from './whisperJson.js';
 
 /** Bump when flags or post-processing change so stale cached transcripts are not reused. */
-export const PIPELINE_VERSION = 5;
+export const PIPELINE_VERSION = 6;
 const MAX_THREADS = 4;
 const HASH_CHUNK = 4 * 1024 * 1024;
 
 export interface WhisperOptions {
-  /** whisper.cpp model name ("base", "small", "medium", "large-v3-turbo") or a path to a ggml .bin. Default "small". */
+  /** whisper.cpp model name ("base", "small", "medium", "large-v3-turbo") or a path to a ggml .bin. Default "auto" checks uncertain speech with an installed Turbo model. */
   model?: string;
   /** Force a language ("en", "fr"); default auto-detect. */
   language?: string;
@@ -62,7 +63,28 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
 
 export async function transcribe(videoPath: string, opts: WhisperOptions = {}): Promise<Transcript> {
   if (!existsSync(videoPath)) throw new Error(`Input not found: ${videoPath}`);
-  const model = opts.model ?? DEFAULT_MODEL;
+  const requested = opts.model ?? 'auto';
+  const cache = opts.cacheDir ?? defaultCacheDir();
+  const turbo = ['large-v3-turbo', 'large-v3-turbo-q5_0'].find(name =>
+    existsSync(join(cache, 'models', 'ggml-' + name + '.bin')));
+  if (requested === 'verify' || (requested === 'auto' && turbo)) {
+    const primary = await transcribe(videoPath, { ...opts, model: DEFAULT_MODEL,
+      onProgress: pct => opts.onProgress?.(pct / 2) });
+    if (requested === 'auto' && !primary.words.some(w => (w.confidence ?? 1) < 0.55)) {
+      opts.onProgress?.(100);
+      return primary;
+    }
+    try {
+      const alternate = await transcribe(videoPath, { ...opts, model: turbo ?? 'large-v3-turbo-q5_0',
+        onReport: undefined, onProgress: pct => opts.onProgress?.(50 + pct / 2) });
+      return verifySpeech(primary, alternate);
+    } catch (err) {
+      if (requested === 'verify') throw err;
+      opts.onProgress?.(100);
+      return { ...primary, meta: { ...primary.meta, verificationFailed: true } };
+    }
+  }
+  const model = requested === 'auto' ? DEFAULT_MODEL : requested;
   const cacheDir = opts.cacheDir ?? defaultCacheDir();
   const language = opts.language ?? 'auto';
   const progress = opts.onProgress ?? (() => {});
