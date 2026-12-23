@@ -275,7 +275,7 @@ Each stage talks only through the types in `src/core/types.ts`, so any stage can
 
 ## Licences
 
-cinecap is Apache-2.0. Every runtime dependency and model has a permissive licence:
+cinecap is Apache-2.0, copyright 2026 Ryan Tomegah. Every runtime dependency and model has a permissive licence:
 
 - whisper.cpp and the Whisper models: MIT
 - OpenCV YuNet faces: MIT

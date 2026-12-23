@@ -2,6 +2,7 @@
   "name": "cinecap",
   "version": "0.3.0",
   "description": "Open-source cinematic captions: word-timed, emphasis-aware, face-aware captions burned into video.",
+  "author": "Ryan Tomegah (https://github.com/ryanktomegah)",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
