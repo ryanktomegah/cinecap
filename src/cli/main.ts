@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { existsSync } from 'node:fs';
-import { SOCIAL_SAFE_AREA, type PositionPreset, type SafeArea, type StyleOptions, type Timeline } from '../core/types.js';
+import { SOCIAL_SAFE_AREA, type CaptionGroup, type PositionPreset, type SafeArea, type StyleOptions, type Timeline } from '../core/types.js';
 import { registerFonts } from '../layout/index.js';
 import { auditionSound } from '../render/encode.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -13,6 +13,8 @@ import { PRESETS } from '../presets.js';
 import { looksReel, looksSheet } from '../looks.js';
 import { mixVideo } from '../mix.js';
 import { aeCaptions, aeFonts, afterEffectsScript } from '../export/aftereffects.js';
+import { fcpxml } from '../export/fcpxml.js';
+import { toSrt } from '../core/export.js';
 import { registerScore } from './score.js';
 import { ANIMATION_STYLES } from '../render/animate.js';
 
@@ -383,18 +385,38 @@ program
   .command('export')
   .description('export a saved timeline as editable captions for an editing app: live text an editor can retype, restyle, move and retime')
   .argument('<timeline>', 'timeline JSON from --timeline')
-  .addOption(new Option('--to <app>', 'aftereffects: a script (.jsx) that builds a composition with one text layer per word').choices(['aftereffects']).default('aftereffects'))
-  .option('-o, --output <file>', 'file to write (default: <timeline>.jsx)')
+  .addOption(new Option('--to <app>', 'aftereffects: a script (.jsx) that builds one text layer per word. finalcut: an FCPXML project, one title per word. resolve: the same FCPXML, which DaVinci Resolve imports. premiere: subtitles (.srt) to upgrade to graphics in Premiere').choices(['aftereffects', 'finalcut', 'resolve', 'premiere']).default('aftereffects'))
+  .option('-o, --output <file>', 'file to write (default: next to the timeline)')
   .option('--video <file>', 'the recording to place under the captions (default: the one the timeline was made from)')
-  .action(async (timelinePath: string, o: { to: string; output?: string; video?: string }) => {
+  .action(async (timelinePath: string, o: { to: 'aftereffects' | 'finalcut' | 'resolve' | 'premiere'; output?: string; video?: string }) => {
     const file = resolve(timelinePath);
     const timeline = JSON.parse(await readFile(file, 'utf8')) as Timeline;
     if (timeline.version !== 1) throw new Error(`Unsupported timeline version ${String(timeline.version)}`);
-    const output = resolve(o.output ?? file.replace(/(\.timeline)?\.json$/i, '') + '.jsx');
+    const stem = file.replace(/(\.timeline)?\.json$/i, '');
+    const video = o.video ? resolve(o.video) : undefined;
     const captions = aeCaptions(timeline);
-    await writeFile(output, afterEffectsScript(timeline, o.video ? resolve(o.video) : undefined));
-    process.stdout.write(`✓ ${captions.length} captions, ${captions.reduce((n, c) => n + c.words.length, 0)} words → ${output}\n`);
-    process.stdout.write(`  In After Effects: File > Scripts > Run Script File. Fonts to install first: ${aeFonts(captions).join(', ')}\n`);
+    const words = captions.reduce((n, c) => n + c.words.length, 0);
+    const say = (line: string) => process.stdout.write(`${line}\n`);
+    if (o.to === 'aftereffects') {
+      const output = resolve(o.output ?? `${stem}.jsx`);
+      await writeFile(output, afterEffectsScript(timeline, video));
+      say(`✓ ${captions.length} captions, ${words} words → ${output}`);
+      say(`  In After Effects: File > Scripts > Run Script File. Fonts to install first: ${aeFonts(captions).join(', ')}`);
+      say('  For Premiere Pro: import the After Effects project into Premiere (Dynamic Link) to use the composition there.');
+    } else if (o.to === 'finalcut' || o.to === 'resolve') {
+      const output = resolve(o.output ?? `${stem}.fcpxml`);
+      await writeFile(output, fcpxml(timeline, { videoPath: video }));
+      say(`✓ ${captions.length} captions, ${words} words as titles → ${output}`);
+      say(o.to === 'finalcut' ? '  In Final Cut Pro: File > Import > XML.' : '  In DaVinci Resolve: File > Import > Timeline, and choose the .fcpxml file.');
+      say(`  Fonts to install first: ${[...new Set(captions.flatMap((c) => c.words.map((w) => w.family)))].sort().join(', ')}`);
+      say('  Titles are placed by their centre; check the first few against the cinecap render and nudge if needed.');
+    } else {
+      const output = resolve(o.output ?? `${stem}.srt`);
+      await writeFile(output, toSrt(timeline.groups.filter((g) => g.words.length > 0) as unknown as CaptionGroup[]));
+      say(`✓ ${captions.length} captions → ${output}`);
+      say('  In Premiere Pro: import the .srt, drag it onto the sequence, then Graphics and Titles > Upgrade Captions to Graphics.');
+      say('  That gives editable text with one style for all of it. For every word styled and placed, use --to aftereffects and bring the composition into Premiere.');
+    }
   });
 
 program

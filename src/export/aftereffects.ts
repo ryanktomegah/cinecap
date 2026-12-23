@@ -16,6 +16,12 @@ export interface AeWord {
   text: string;
   /** PostScript name After Effects is asked for. */
   font: string;
+  /** The same face as family, weight and style, for formats that name fonts that way. */
+  family: string;
+  weight: number;
+  italic: boolean;
+  /** Advance width in px, to find the word's centre. */
+  width: number;
   size: number;
   /** [r, g, b], 0..1. */
   color: [number, number, number];
@@ -102,6 +108,10 @@ export function aeCaptions(timeline: Timeline): AeCaption[] {
       words: g.words.map((w) => ({
         text: w.text,
         font: postScriptName(w.fontFamily, w.fontWeight, w.fontStyle),
+        family: w.fontFamily,
+        weight: w.fontWeight,
+        italic: w.fontStyle === 'italic',
+        width: Math.round(w.width * 100) / 100,
         size: Math.round(w.fontSizePx * 100) / 100,
         color: rgb(w.color),
         tracking: Math.round(((w.letterSpacingPx ?? 0) / w.fontSizePx) * 1000),

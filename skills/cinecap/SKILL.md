@@ -120,10 +120,17 @@ Every look can put its big key word behind the speaker (`--depth off` turns it o
 If the user, or their editor, will finish the video in another app, save the edit with
 `--timeline edit.json` and hand over the form that app can change:
 
-- After Effects: `cinecap export edit.json --to aftereffects` (a `.jsx` script that builds live
-  text layers; tell them which fonts it lists).
-- Premiere, DaVinci Resolve, Final Cut, CapCut: `--overlay` for a transparent captions-only video
-  to lay over the footage, and `--srt` for the words as editable subtitles.
+- After Effects: `cinecap export edit.json --to aftereffects` (a `.jsx` script that builds one
+  live text layer per word; tell them which fonts it lists).
+- Final Cut Pro: `--to finalcut` (an FCPXML project: one title per word over the recording).
+- DaVinci Resolve: `--to resolve` (the same FCPXML, imported as a timeline; tell them to check
+  the first titles, since Resolve may change fonts or sizes).
+- Premiere Pro: `--to aftereffects` and bring that composition into Premiere for full styling,
+  or `--to premiere` for an `.srt` they can upgrade to graphics (one style for all the text).
+- Any editor: `--overlay` gives a transparent captions-only video to lay over the footage.
+
+Say plainly which of these have been opened in the real app and which have not: the files follow
+each vendor's documented format, and the first import is the test.
 
 ### More than one look in a video
 

@@ -115,7 +115,10 @@ cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
 | Editor | What to give them | How editable |
 | --- | --- | --- |
 | After Effects | `cinecap export edit.json --to aftereffects` writes a script (`.jsx`); they run it with File > Scripts > Run Script File | Fully: one live text layer per word (typeface, size, colour, tracking, position, timing, fade), one null per caption to move or scale it whole |
-| Premiere Pro, DaVinci Resolve, Final Cut, CapCut | `--overlay` writes a transparent captions-only `.mov` to lay over the footage; `--srt` / `--vtt` give the words as a subtitle track | The overlay can be moved, scaled, trimmed and graded, not retyped; the subtitle track is plain editable text |
+| Final Cut Pro | `cinecap export edit.json --to finalcut` writes an FCPXML project; File > Import > XML | Fully: the recording on the timeline and one title per word above it (text, typeface, size, colour, kerning, position, timing, fades) |
+| DaVinci Resolve | `--to resolve` writes the same FCPXML; File > Import > Timeline | The titles arrive as editable text that can be moved and retimed. Which style details Resolve keeps is not documented by Blackmagic: check the first few |
+| Premiere Pro | `--to aftereffects`, then bring the After Effects composition into Premiere; or `--to premiere` for an `.srt` and Graphics and Titles > Upgrade Captions to Graphics | Through After Effects: fully. Through the `.srt`: editable text with one style for the whole track. Adobe documents no file that carries per-word styled text into Premiere on its own |
+| Any editor | `--overlay` writes a transparent captions-only `.mov` to lay over the footage | Move, scale, trim, grade; not retype |
 | cinecap itself | edit `edit.json` (words, colours, positions, times) and run `cinecap render edit.json -o out.mp4` | Fully |
 
 Not sure which look fits? `cinecap looks talk.mp4` draws every look on a frame of your own video,
