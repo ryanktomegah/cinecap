@@ -3,12 +3,14 @@
 ## Unreleased
 
 ### New
-- **`cinecap mix`: a few looks woven through one video.** The speech is cut into passages of
-  varying length at the ends of sentences; each is read for what it is doing (pace, a number, a
-  question, short statements) and takes the look that suits it. The reading is relative to the
-  speaker, so a calm talk still gets its loud looks on its liveliest passages. One look is home
-  and returns between the others, no look plays twice in a row, and every chosen look appears.
-  `--looks a,b,c` names them, `--count 3` lets cinecap choose, `--json` prints the plan.
+- **`cinecap mix`: a few looks woven through one video.** The look changes every caption or two
+  (about 1.5 to 3.5 s), to keep the eye. Each turn is read for what is being said (pace, a number,
+  a question, a short statement) and takes the look that suits it, judged against the rest of the
+  same speaker. Looks that need time get it: a cascade turn is one whole block of 4 to 8 words
+  that ends where the speaker pauses, so it is seen finished; karaoke gets 3 to 4.8 s. A home look returns between the others, time on screen is
+  shared, and no look plays twice in a row. It is one edit rendered in one pass: `--timeline`
+  saves it. `--looks a,b,c` names the looks, `--count 3` lets cinecap choose, `--pace calm`
+  changes look every 4 to 11 s instead, `--json` prints the plan.
 - **`cinecap looks`: see every look on your own video.** One image with each look drawn on the
   same frame and the same words, numbered, with what it suits. Made for choosing, and for an
   assistant to show a person what cinecap can do before captioning. `cinecap presets --json` and

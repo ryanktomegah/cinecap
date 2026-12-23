@@ -75,6 +75,12 @@ export interface CaptionJob {
   previewDir?: string;
   fromMs?: number;
   toMs?: number;
+  /**
+   * Several looks in one video: each span of time is captioned in its own preset (grouping,
+   * style, treatments, block rhythm), all in one timeline. Spans are in order and do not overlap;
+   * `preset` is then ignored. See src/mix.ts for the director that plans them.
+   */
+  mix?: Array<{ fromMs: number; toMs: number; preset: string }>;
   crf?: number;
   log?: (stage: string, detail?: string) => void;
   progress?: (stage: string, pct: number) => void;
@@ -237,8 +243,10 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   if (transcript.words.length === 0) throw new Error('No speech found in this video.');
 
   const portrait = scene.video.height > scene.video.width;
-  const { name: presetName, preset } = resolvePreset(job.preset, portrait);
-  const style = mergeStyle(preset.style, portrait ? preset.portrait : preset.landscape,
+  const mix = job.mix?.length ? job.mix : undefined;
+  const { name: presetName, preset } = resolvePreset(mix ? mix[0]!.preset : job.preset, portrait);
+  // In a mix no look is the base: every caption carries its own look's whole style.
+  const style = mix ? mergeStyle(job.style) : mergeStyle(preset.style, portrait ? preset.portrait : preset.landscape,
     visual && !job.preset ? { colorOverride: null, depth: 'off', fxAuto: false } : undefined, job.style);
   // 9:16 video mostly ends up in a social app: keep clear of its buttons and description by default.
   if (!style.safeArea && portrait) style.safeArea = SOCIAL_SAFE_AREA;
@@ -246,20 +254,59 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   if (grouping.minWords > grouping.maxWords) {
     throw new Error(`--min-words (${grouping.minWords}) must be ≤ --max-words (${grouping.maxWords})`);
   }
-  log('style', `${presetName} (${portrait ? 'portrait' : 'landscape'}), ${style.font1}${style.font2 ? ` + ${style.font2}` : ''}, ${style.animation}`);
+  if (mix) log('style', `mix of ${new Set(mix.map((m) => m.preset)).size} looks in ${mix.length} spans (${portrait ? 'portrait' : 'landscape'})`);
+  else log('style', `${presetName} (${portrait ? 'portrait' : 'landscape'}), ${style.font1}${style.font2 ? ` + ${style.font2}` : ''}, ${style.animation}`);
 
   const emphasis: EmphasisProvider = job.llm ? llmEmphasis(job.llm) : heuristicEmphasis;
   // Keep speech phrases intact across cuts. The visual placement stage splits their layouts,
   // while the subtitles and transcript keep a single, uninterrupted cue.
   const words = transcript.words.filter((w) => w.startMs < scene.video.durationMs && w.endMs > 0)
     .map((w) => ({ ...w, startMs: Math.max(0, w.startMs), endMs: Math.min(w.endMs, scene.video.durationMs) }));
-  const grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language, minTailMs: visual ? 240 : undefined,
-    danglingScale: style.lockup && style.lockup !== 'none' ? 2.5 : undefined }), scene.video.durationMs, job.fromMs, job.toMs);
-  const emphasised = await emphasis.assign(grouped, transcript.language, { maxKeyWords: grouping.maxKeyWords });
+  // In a mix each span is grouped by its own look (a block look wants longer phrases than a line
+  // look), and a caption gives way to the next one even when that belongs to another look.
+  const lookOf: Preset[] = [];
+  let grouped: CaptionGroup[];
+  if (mix) {
+    grouped = [];
+    for (const m of mix) {
+      const p = resolvePreset(m.preset, portrait).preset;
+      const span = words.filter((w) => w.startMs >= m.fromMs && w.startMs < m.toMs);
+      if (span.length === 0) continue;
+      // A look whose turn is one composition keeps the span whole; the others page it their own way.
+      const whole = p.turn?.whole && span.length <= (p.turn.maxWords ?? 8);
+      const pages = whole
+        ? groupWords(span, { ...DEFAULT_GROUPING, ...p.grouping, ...job.grouping, minWords: span.length, maxWords: span.length, maxChars: 999,
+          maxGroupMs: 60000, breakOnPauseMs: 60000, language: transcript.language })
+        : groupWords(span, { ...DEFAULT_GROUPING, ...p.grouping, ...job.grouping, language: transcript.language,
+          danglingScale: p.style.lockup ? 2.5 : undefined });
+      for (const g of pages) {
+        grouped.push({ ...g, id: grouped.length });
+        lookOf.push(p);
+      }
+    }
+    for (let i = 0; i + 1 < grouped.length; i++) {
+      if (grouped[i]!.endMs > grouped[i + 1]!.startMs) grouped[i] = { ...grouped[i]!, endMs: grouped[i + 1]!.startMs };
+    }
+    grouped = grouped.map((g) => ({ ...g, startMs: Math.max(0, g.startMs), endMs: Math.min(g.endMs, scene.video.durationMs) }));
+  } else {
+    grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language, minTailMs: visual ? 240 : undefined,
+      danglingScale: style.lockup && style.lockup !== 'none' ? 2.5 : undefined }), scene.video.durationMs, job.fromMs, job.toMs);
+  }
+  let emphasised = await emphasis.assign(grouped, transcript.language, { maxKeyWords: mix ? undefined : grouping.maxKeyWords });
+  if (mix) {
+    // each look's own limit on key words: the last one marked is the one the phrase lands on
+    emphasised = emphasised.map((g, i) => {
+      const cap = lookOf[i]?.grouping?.maxKeyWords;
+      const keys = g.words.map((w, k) => (w.tier === 'key' ? k : -1)).filter((k) => k >= 0);
+      if (cap === undefined || keys.length <= cap) return g;
+      const keep = new Set(keys.slice(-cap));
+      return { ...g, words: g.words.map((w, k) => (w.tier === 'key' && !keep.has(k) ? { ...w, tier: 'normal' as const } : w)) };
+    });
+  }
   // Director: a treatment per caption from its content (number, punchline, question, aside),
   // turned into per-caption style overrides by the preset. The user's own flags still win.
   const directed = style.director === 'on' && preset.treatments;
-  const groups = directed || visual
+  const groups = directed || visual || mix
     ? direct(emphasised, transcript.language, { seed: style.seed ?? 0, cutsMs: scene.cuts })
     : emphasised;
   // Lockup looks: which captions are composed as a block and which rest as a plain line.
@@ -268,6 +315,16 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     ? scoreRhythm(groups, transcript.language, { density: style.lockupDensity ?? 0.55 }, { seed: style.seed ?? 0, cutsMs: scene.cuts })
     : undefined;
   const groupStyles = groups.map((g, i) => {
+    if (mix) {
+      // The caption's whole look, then what its content calls for inside that look.
+      const p = lookOf[i]!;
+      const whole = mergePartial(p.style, portrait ? p.portrait : p.landscape);
+      // At the pace of a mix a block look is there for its block: compose every caption that can carry one.
+      const carries = g.words.some((w) => w.tier !== 'minor') && g.endMs - g.startMs >= 450;
+      if (p.style.lockup && p.rest && !carries) return mergePartial(whole, p.rest, job.style, { lockup: 'none' });
+      const t = p.style.director === 'on' && g.treatment ? p.treatments?.[g.treatment] : undefined;
+      return mergePartial(whole, t, job.style);
+    }
     if (rhythm?.[i]!.weight === 'rest') return mergePartial(preset.rest, job.style, { lockup: 'none' });
     const t = directed && g.treatment ? preset.treatments![g.treatment] : undefined;
     return t ? mergePartial(t, job.style) : undefined;
@@ -390,10 +447,11 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     }
   }
   // Block looks set white and accent type without an outline: check what is behind each caption.
-  if (composed && !job.style?.stroke && !job.style?.shadow && !job.style?.colorOverride) {
+  if ((composed || mix) && !job.style?.stroke && !job.style?.shadow && !job.style?.colorOverride) {
     const backdrop = await sampleBackdrop('ffmpeg', input, timeline, { spoken: true, fps: 4 });
     const before = timeline.groups;
-    timeline.groups = before.map((g) => blockInk(g, backdrop));
+    // in a mix, only the captions of block looks (their blocks and their rests)
+    timeline.groups = before.map((g) => (composed || g.style?.lockup ? blockInk(g, backdrop) : g));
     const changed = timeline.groups.filter((g, i) => g !== before[i]).length;
     if (changed) log('ink', `${changed} captions adapted to a bright background`);
   }

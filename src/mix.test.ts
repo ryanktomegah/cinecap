@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Word } from './core/types.js';
-import { PASSAGE, directMix, planPassages, type Passage } from './mix.js';
+import { PASSAGE, TURN, directMix, directTurns, planPassages, type Passage } from './mix.js';
+import { PRESETS } from './presets.js';
 
 /** Sentences of `n` words at `gapMs` a word; a 600 ms pause after each. */
 function speech(spec: Array<[words: number, gapMs: number, last?: string]>): Word[] {
@@ -88,5 +89,67 @@ describe('mixing director', () => {
     const two = directMix(talk, ['hero', 'film']).map((c) => c.look);
     expect(new Set(two).size).toBe(2);
     expect(() => directMix(talk, ['hero', 'nope'])).toThrow(/Unknown look/);
+  });
+});
+
+describe('mixing at the pace of attention', () => {
+  // about two minutes of speech: sentences of 6 to 13 words, three words a second
+  const words = speech(Array.from({ length: 36 }, (_, i) => [6 + ((i * 5) % 8), 330] as [number, number]));
+  const duration = words[words.length - 1]!.endMs + 500;
+  const looks = ['hero', 'karaoke', 'headline', 'cascade', 'film'];
+  const turns = directTurns(words, duration, looks);
+  const spoken = (t: (typeof turns)[number]) => {
+    const ws = words.filter((w) => w.startMs >= t.fromMs && w.startMs < t.toMs);
+    return ws[ws.length - 1]!.endMs - ws[0]!.startMs;
+  };
+
+  it('covers the video turn after turn, every word in exactly one turn', () => {
+    expect(turns[0]!.fromMs).toBe(0);
+    expect(turns[turns.length - 1]!.toMs).toBe(duration);
+    for (let i = 1; i < turns.length; i++) expect(turns[i]!.fromMs).toBe(turns[i - 1]!.toMs);
+    expect(turns.reduce((n, t) => n + t.words, 0)).toBe(words.length);
+  });
+
+  it('changes look every few seconds, never the same look twice in a row', () => {
+    expect(duration / turns.length).toBeLessThan(3600);
+    for (let i = 1; i < turns.length; i++) expect(turns[i]!.look).not.toBe(turns[i - 1]!.look);
+    expect(new Set(turns.map((t) => t.look))).toEqual(new Set(looks));
+  });
+
+  it('lets the looks that need time play out: cascade and karaoke get their own length', () => {
+    for (const t of turns.slice(0, -1)) {
+      const need = PRESETS[t.look]!.turn ?? TURN;
+      expect(spoken(t), t.look).toBeGreaterThanOrEqual(need.minMs - 350);
+      expect(spoken(t), t.look).toBeLessThanOrEqual(need.maxMs + 1200);
+      if (t.look === 'karaoke') expect(t.words).toBeGreaterThanOrEqual(6);
+      // a cascade turn is one block: enough words to compose, few enough to fit one composition
+      if (t.look === 'cascade') {
+        expect(t.words).toBeGreaterThanOrEqual(4);
+        expect(t.words).toBeLessThanOrEqual(8);
+      }
+    }
+    const median = (name: string) => {
+      const d = turns.filter((t) => t.look === name).map(spoken).sort((a, b) => a - b);
+      return d[Math.floor(d.length / 2)]!;
+    };
+    expect(median('karaoke')).toBeGreaterThan(median('headline'));
+  });
+
+  it('ends a cascade where the speaker pauses, so the finished block is seen', () => {
+    const cascades = turns.filter((t) => t.look === 'cascade');
+    expect(cascades.length).toBeGreaterThan(0);
+    const onPause = cascades.filter((t) => /pause/.test(t.why)).length;
+    expect(onPause / cascades.length).toBeGreaterThan(0.6);
+  });
+
+  it('shares the screen: no look takes more than twice the time of another', () => {
+    const time = looks.map((n) => turns.filter((t) => t.look === n).reduce((a, t) => a + (t.toMs - t.fromMs), 0));
+    expect(Math.max(...time) / Math.min(...time)).toBeLessThan(2);
+  });
+
+  it('is repeatable, and another seed gives another take', () => {
+    const shape = (seed: number) => directTurns(words, duration, looks, 'en', seed).map((t) => `${t.look}${t.fromMs}`).join(',');
+    expect(shape(0)).toBe(shape(0));
+    expect(shape(0)).not.toBe(shape(3));
   });
 });

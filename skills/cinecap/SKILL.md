@@ -127,7 +127,9 @@ cinecap mix talk.mp4 --looks hero,cascade,headline -t talk.transcript.json
 cinecap mix talk.mp4 --count 3 -t talk.transcript.json     # cinecap picks the three
 ```
 
-It writes `talk.mix.mp4` and prints which look plays when and why (`--json` for the plan).
+The look changes every caption or two, which keeps attention; looks that need longer to play
+out (cascade, karaoke) get it. `--pace calm` changes look every 4 to 11 seconds instead, for a
+slower piece. It writes `talk.mix.mp4` and prints which look plays when and why (`--json`).
 `--seed 2` gives another take. When the user picked their favourites from the `looks` image,
 pass exactly those.
 

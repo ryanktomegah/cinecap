@@ -2,13 +2,10 @@
 // the ends of sentences, each passage is read for what it is doing (how fast, a number, a
 // question, a short hard statement), and takes the look that suits it. One look is home and
 // keeps coming back; no look plays twice in a row; every chosen look gets its turn.
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Word } from './core/types.js';
-import { ffmpeg } from './looks.js';
 import { captionVideo, getTranscript, type CaptionJob } from './pipeline.js';
 import { PRESETS } from './presets.js';
+import { groupWords } from './speech/group.js';
 import { endsSentence, hasDigit } from './speech/text.js';
 
 export interface Passage {
@@ -173,6 +170,157 @@ export function directMix(passages: Passage[], looks: string[]): MixChoice[] {
   return out;
 }
 
+// ───────────────────────────── Attention pace ─────────────────────────────
+
+/** A look's turn when the preset does not say: one or two captions. */
+export const TURN = { minMs: 1300, maxMs: 3300 };
+
+export interface Turn {
+  fromMs: number;
+  toMs: number;
+  look: string;
+  words: number;
+  why: string;
+}
+
+interface Beat {
+  startMs: number;
+  endMs: number;
+  words: Word[];
+  /** Silence after it, before the next beat. */
+  pauseMs: number;
+}
+
+/** What a stretch of words is doing: the same reading as a passage's. */
+function read(ws: Word[]): { rate: number; number: boolean; question: boolean; punchy: boolean; energy: number } {
+  const spoken = Math.max(300, ws.reduce((t, w) => t + (w.endMs - w.startMs), 0));
+  const rate = ws.length / (spoken / 1000);
+  const stops = ws.filter((w) => endsSentence(w.text)).length || 1;
+  const number = ws.some((w) => hasDigit(w.text) || /^(hundred|thousand|million|billion|percent|cent|mille|million|milliard)s?[.,!?]*$/i.test(w.text));
+  const question = ws.some((w) => /\?["”’»)]*$/.test(w.text));
+  const punchy = ws.length / stops <= 7 && ws.some((w) => endsSentence(w.text));
+  const loud = ws.some((w) => /!["”’»)]*$/.test(w.text));
+  const energy = Math.max(0, Math.min(1, 0.3 + 0.45 * ((rate - 3) / 2.2) + (punchy ? 0.2 : 0) + (number ? 0.12 : 0) + (question ? 0.08 : 0) + (loud ? 0.15 : 0)));
+  return { rate, number, question, punchy, energy };
+}
+
+/**
+ * The mix at the pace of attention: the look changes every caption or two. The speech is first cut
+ * into phrases (the caption engine's own phrase breaks, so no cut lands inside one); then, from
+ * the start, each turn picks a look for what comes next and takes as many phrases as that look
+ * needs to play out: 1.5 to 3.5 s for most, longer for a look whose preset says so (`turn`).
+ * A look that wants to end on a pause is stretched or shortened to the nearest one in its range.
+ */
+export function directTurns(words: Word[], durationMs: number, looks: string[], language = 'en', seed = 0): Turn[] {
+  for (const n of looks) if (!PRESETS[n]) throw new Error(`Unknown look "${n}". Known: ${Object.keys(PRESETS).join(', ')}`);
+  if (words.length === 0 || looks.length === 0) return [];
+  const pages = groupWords(words, { minWords: 2, maxWords: 5, maxChars: 30, language });
+  const beats: Beat[] = pages.map((g, i) => {
+    const next = pages[i + 1]?.words[0];
+    const last = g.words[g.words.length - 1]!;
+    return { startMs: g.words[0]!.startMs, endMs: last.endMs, words: g.words, pauseMs: next ? Math.max(0, next.startMs - last.endMs) : 2000 };
+  });
+  const rank = (values: number[]) => {
+    const order = values.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const out = new Array<number>(values.length).fill(0.5);
+    order.forEach(([, i], k) => { out[i] = values.length > 1 ? k / (values.length - 1) : 0.5; });
+    return out;
+  };
+  const lookLevel = new Map(rank(looks.map((n) => PRESETS[n]!.energy)).map((r, i) => [looks[i]!, r]));
+  // how lively each beat is against the rest of this speaker's beats
+  const beatEnergy = beats.map((b) => read(b.words).energy).sort((a, b) => a - b);
+  const levelOf = (e: number) => {
+    let k = 0;
+    while (k < beatEnergy.length && beatEnergy[k]! <= e) k++;
+    return beatEnergy.length > 1 ? Math.min(1, k / beatEnergy.length) : 0.5;
+  };
+  const home = looks.length > 2 ? [...looks].sort((a, b) => Math.abs(PRESETS[a]!.energy - 0.5) - Math.abs(PRESETS[b]!.energy - 0.5))[0]! : null;
+  // time on screen per look: the long-turn looks must not end up owning the video
+  const shown = new Map(looks.map((n) => [n, 0]));
+  const ends = (b: Beat) => b.pauseMs >= 250 || endsSentence(b.words[b.words.length - 1]!.text);
+
+  // How many beats a look takes from beat i: enough for its minimum, toward a target that varies
+  // from turn to turn, never past its maximum; on a pause when it asks for one.
+  const take = (n: string, i: number, turn: number): { to: number; holdMs: number } | null => {
+    const t = PRESETS[n]!.turn ?? TURN;
+    const minWords = PRESETS[n]!.turn?.minWords ?? 1;
+    const maxWords = PRESETS[n]!.turn?.maxWords ?? Infinity;
+    // toward the short end: the speaker's pauses add to a turn's time on screen
+    const target = t.minMs + (t.maxMs - t.minMs) * (0.5 * hash01(seed * 7919 + turn * 104729 + looks.indexOf(n) * 131 + 7));
+    const span = (j: number) => beats[j - 1]!.endMs - beats[i]!.startMs;
+    const count = (j: number) => beats.slice(i, j).reduce((c, b) => c + b.words.length, 0);
+    const fits = (j: number) => j <= beats.length && span(j) <= t.maxMs && count(j) <= maxWords;
+    let j = i + 1;
+    while (j < beats.length && (span(j) < t.minMs || count(j) < minWords)) j++;
+    if (j === beats.length && (span(j) < t.minMs * 0.7 || count(j) < minWords)) return null; // not enough speech left for this look
+    if (count(j) > maxWords) return null; // the next phrase is too long for one composition
+    while (fits(j + 1) && Math.abs(span(j + 1) - target) < Math.abs(span(j) - target)) j++;
+    const hold = (k: number) => (ends(beats[k - 1]!) ? Math.max(beats[k - 1]!.pauseMs, 250) : 0);
+    if (!PRESETS[n]!.turn?.endOnPause) return { to: j, holdMs: hold(j) };
+    // the end in range with the longest silence after it: that silence is the block's time on screen
+    let best = j;
+    for (let k = i + 1; fits(k); k++) {
+      if (span(k) < t.minMs || count(k) < minWords) continue;
+      if (hold(k) > hold(best) + 100) best = k;
+    }
+    return { to: best, holdMs: hold(best) };
+  };
+
+  const out: Turn[] = [];
+  let i = 0;
+  while (i < beats.length) {
+    const prev = out[out.length - 1]?.look;
+    let best: { n: string; to: number; cost: number; why: string } | null = null;
+    for (const n of looks) {
+      if (n === prev && looks.length > 1) continue;
+      const got = take(n, i, out.length);
+      if (!got) continue;
+      const look = PRESETS[n]!;
+      const suits = look.suits ?? [];
+      const ws = beats.slice(i, got.to).flatMap((b) => b.words);
+      const r = read(ws);
+      const level = levelOf(r.energy);
+      let cost = Math.abs(lookLevel.get(n)! - level);
+      const why: string[] = [];
+      if (r.number && suits.includes('number')) { cost -= 0.3; why.push('a number'); }
+      if (r.rate >= 3.6 && suits.includes('fast')) { cost -= 0.25; why.push('fast speech'); }
+      if (r.question && suits.includes('question')) { cost -= 0.18; why.push('a question'); }
+      if (r.punchy && suits.includes('statement')) { cost -= 0.15; why.push('a short statement'); }
+      if (level < 0.3 && suits.includes('calm')) { cost -= 0.15; why.push('a calm moment'); }
+      if (look.turn?.endOnPause) {
+        // a composition wants to be seen finished: half a second of silence is the measure
+        if (got.holdMs >= 450) { cost -= 0.12; why.push('lands on a pause'); }
+        else if (got.holdMs >= 250) cost += 0.05;
+        else cost += 0.4;
+      }
+      if (out.length === 0) cost -= 0.25 * look.energy;
+      if (n === home) cost -= 0.06;
+      // spread the looks, and do not bounce straight back to the one before last unless it is home
+      cost += 0.16 * ((shown.get(n)! - Math.min(...shown.values())) / 3000) + (out[out.length - 2]?.look === n && n !== home ? 0.12 : 0);
+      // a little chance, fixed by the seed: close calls fall differently in another take
+      cost += 0.08 * hash01(seed * 7919 + out.length * 104729 + looks.indexOf(n) * 31);
+      const reason = why.length ? why.join(', ') : level >= 0.66 ? 'a lively moment' : level <= 0.33 ? 'a quiet moment' : 'steady speech';
+      if (!best || cost < best.cost) best = { n, to: got.to, cost, why: reason };
+    }
+    if (!best) {
+      // too little speech left for any look to take a turn: the last turn keeps it
+      if (out.length) out[out.length - 1]!.words += beats.slice(i).reduce((c, b) => c + b.words.length, 0);
+      else out.push({ fromMs: 0, toMs: durationMs, look: looks[0]!, words: words.length, why: 'the whole clip' });
+      break;
+    }
+    shown.set(best.n, shown.get(best.n)! + (beats[Math.min(best.to, beats.length - 1)]!.startMs - beats[i]!.startMs || beats[best.to - 1]!.endMs - beats[i]!.startMs));
+    out.push({ fromMs: beats[i]!.startMs, toMs: 0, look: best.n, words: beats.slice(i, best.to).reduce((c, b) => c + b.words.length, 0), why: best.why });
+    i = best.to;
+  }
+  // Times: a turn starts just before its first word and runs until the next one starts, so a
+  // finished caption stays through the speaker's pause.
+  out.forEach((t, k) => {
+    t.fromMs = k === 0 ? 0 : Math.max(0, t.fromMs - 40);
+    t.toMs = k + 1 < out.length ? Math.max(0, out[k + 1]!.fromMs - 40) : durationMs;
+  });
+  return out;
+}
+
 /** Looks the director reaches for when it is only told how many: a steady one, then range. */
 export const MIX_ORDER = ['headline', 'hero', 'cascade', 'karaoke', 'film', 'editorial', 'poster', 'float', 'documentary', 'punch', 'stack', 'glow', 'minimal'];
 
@@ -186,32 +334,32 @@ export interface MixJob {
   language?: string;
   vocab?: string;
   seed?: number;
+  /**
+   * 'attention' (default): the look changes every caption or two, 1.5 to 3.5 s, longer for looks
+   * that need it. 'calm': passages of 4 to 11 s.
+   */
+  pace?: 'attention' | 'calm';
+  /** Also write the timeline here: the mix is one edit, editable and replayable. */
+  timelineOut?: string;
   log?: CaptionJob['log'];
 }
 
-export async function mixVideo(job: MixJob): Promise<{ output: string; looks: string[]; plan: MixChoice[] }> {
+export async function mixVideo(job: MixJob): Promise<{ output: string; looks: string[]; plan: Turn[] }> {
   const looks = typeof job.looks === 'number' ? MIX_ORDER.slice(0, Math.max(1, Math.min(MIX_ORDER.length, job.looks))) : job.looks;
   const base = { input: job.input, transcript: job.transcript, model: job.model, language: job.language, vocab: job.vocab };
   const { transcript } = await getTranscript(base);
   if (transcript.words.length === 0) throw new Error('No speech found in this video.');
   const probe = await captionVideo({ ...base, preset: looks[0], fromMs: 0, toMs: 2000, style: { depth: 'off' }, log: () => {} }).catch(() => null);
   const durationMs = probe?.scene.video.durationMs ?? transcript.words[transcript.words.length - 1]!.endMs + 600;
-  const plan = directMix(planPassages(transcript.words, durationMs, job.seed ?? 0), looks);
-  const work = await mkdtemp(join(tmpdir(), 'cinecap-mix-'));
-  try {
-    const files: string[] = [];
-    for (const [i, c] of plan.entries()) {
-      job.log?.('mix', `${i + 1}/${plan.length}  ${(c.fromMs / 1000).toFixed(1)}–${(c.toMs / 1000).toFixed(1)} s  ${c.look}  (${c.why})`);
-      const file = join(work, `passage-${i}.mp4`);
-      await captionVideo({ ...base, preset: c.look, fromMs: c.fromMs, toMs: c.toMs, output: file, style: job.seed === undefined ? undefined : { seed: job.seed }, log: () => {} });
-      files.push(file);
-    }
-    const n = files.length;
-    const graph = `${Array.from({ length: n }, (_, i) => `[${i}:v]setsar=1[v${i}]`).join(';')};${Array.from({ length: n }, (_, i) => `[v${i}][${i}:a]`).join('')}concat=n=${n}:v=1:a=1[v][a]`;
-    await ffmpeg([...files.flatMap((f) => ['-i', f]), '-filter_complex', graph, '-map', '[v]', '-map', '[a]',
-      '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', job.output]);
-    return { output: job.output, looks, plan };
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
+  const words = transcript.words.filter((w) => w.startMs < durationMs);
+  const plan: Turn[] = job.pace === 'calm'
+    ? directMix(planPassages(words, durationMs, job.seed ?? 0), looks).map((c) => ({ fromMs: c.fromMs, toMs: c.toMs, look: c.look, words: c.words, why: c.why }))
+    : directTurns(words, durationMs, looks, transcript.language, job.seed ?? 0);
+  const count = new Map<string, number>();
+  for (const t of plan) count.set(t.look, (count.get(t.look) ?? 0) + 1);
+  job.log?.('mix', `${plan.length} turns: ${[...count].map(([n, c]) => `${n} ${c}`).join(', ')}`);
+  // One edit, one pass: every caption carries its own look in a single timeline.
+  await captionVideo({ ...base, output: job.output, timelineOut: job.timelineOut, mix: plan.map((t) => ({ fromMs: t.fromMs, toMs: t.toMs, preset: t.look })),
+    style: job.seed === undefined ? undefined : { seed: job.seed }, log: job.log });
+  return { output: job.output, looks, plan };
 }

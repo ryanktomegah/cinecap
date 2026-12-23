@@ -119,24 +119,49 @@ captions no animation at all.
 
 ## Mixing looks
 
-`src/mix.ts` weaves several looks (block looks or line looks) through one video.
+`cinecap mix` weaves several looks (block looks or line looks) through one video. The mix is one
+edit: a single timeline in which every caption carries its own look, laid out and rendered in one
+pass (`CaptionJob.mix`), so it can be saved with `--timeline`, changed by hand and replayed.
 
-1. **Passages** (`planPassages`). The speech is split at sentence ends and at pauses of 450 ms
-   or more, then gathered into passages of 4 to 11 s. The length aimed for changes from one
-   passage to the next (5.5, 8.5, 4.5, 9.5, 6.5 s), so the looks do not change on a beat.
-2. **Reading.** Each passage gets an energy from its pace (words per second of speech), short
-   sentences, numbers, questions and exclamations.
-3. **Direction** (`directMix`). Every preset has an `energy` (0 quiet to 1 loud) and may say what
-   it `suits` (number, fast, question, calm, statement). Passage energies and look energies are
-   both ranked, so the match is relative: the liveliest passages of this speaker get the loudest
-   of the chosen looks. A look that suits what the passage holds is preferred; the opening leans
-   loud; the steadiest look is home and gets a small preference; a look used more than the others
-   waits; no look plays twice in a row; a look left out is given the passage it fits best.
-4. **Render.** Each passage is captioned in its look and the passages are joined. Looks change in
-   the pause between sentences, so no caption is split.
+### At the pace of attention (default)
 
-The reel (`cinecap looks --reel`) uses the same joining with equal shares, in order, with title
-cards: a presentation of the looks. The mix is the edit.
+The look changes every caption or two (`directTurns` in `src/mix.ts`).
+
+1. **Phrases.** The speech is cut into phrases of two to five words with the caption engine's
+   own phrase breaks, so a change of look never lands inside one.
+2. **Turns.** From the start, each turn picks a look for what comes next and takes as many
+   phrases as that look needs to play out. Most looks play out inside a caption or two: 1.3 to
+   3.3 s of speech, which with the speaker's pauses is about 1.5 to 3.5 s on screen. A preset may
+   ask for more (`turn`):
+
+   | Look | Turn (speech) | Why |
+   | --- | --- | --- |
+   | `cascade` | one block of 4 to 8 words (1.3 to 2.9 s of speech), ending on a pause | measured: a block builds word by word for 1.1 to 1.4 s and wants 0.5 to 0.75 s on screen once complete. Two short blocks in a row cut each other off, so the turn is one composition and the silence after it is its hold |
+   | `karaoke` | 3.0 to 4.8 s, 6 words or more | the highlight has to travel: two captions in a row at the least |
+   | `editorial` | one block of 3 to 8 words, ending on a pause | the block fades up as one, over half a second |
+   | `poster` | 1.8 to 3.6 s | |
+
+   A look that asks to end on a pause is stretched or shortened to the nearest pause or sentence
+   end in its range, so the finished composition stays through the silence.
+3. **Choice.** Every preset has an `energy` (0 quiet to 1 loud) and may say what it `suits`
+   (number, fast, question, calm, statement). The energy of the coming words (pace, short
+   sentences, numbers, questions, exclamations) is ranked against the rest of this speaker's
+   phrases, and the chosen looks are ranked against each other, so the liveliest moments of a
+   calm speaker still get the loudest look. A look that suits what is said is preferred; the
+   opening leans loud; the steadiest look is home; time on screen is shared (a look that has had
+   more waits); no look plays twice in a row.
+
+On a 2 min 41 s interview with five looks this gave 55 turns: hero, film and headline 12 each
+(median 2.2 to 2.6 s on screen), karaoke 10 (4.4 s), cascade 9 (2.5 s). Each cascade block was on
+screen 2.2 s at the median and stayed 0.4 s after its last word; rendered in one pass in 84 s.
+
+### Calm pace
+
+`--pace calm` gathers sentences into passages of 4 to 11 s (`planPassages`, `directMix`) and
+gives each one look, with the same reading and the same rules.
+
+The reel (`cinecap looks --reel`) is a presentation instead: equal shares, in order, with title
+cards.
 
 ## Status
 

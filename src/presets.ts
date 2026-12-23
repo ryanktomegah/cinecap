@@ -6,6 +6,13 @@ export interface Preset {
   use: string;
   /** How loud the look is, 0 (quiet) to 1 (loud): the mixing director matches it to a passage. */
   energy: number;
+  /**
+   * In a mix, how long the look needs before another replaces it. Most looks play out inside a
+   * caption or two (the default, 1.5 to 3.5 s). `endOnPause`: its last caption should finish where
+   * the speaker pauses, so the finished composition gets a moment on screen. `whole`: the turn is
+   * one caption (a block is one composition; two short ones in a row cut each other off).
+   */
+  turn?: { minMs: number; maxMs: number; minWords?: number; maxWords?: number; endOnPause?: boolean; whole?: boolean };
   /** What it is good at, for the mixing director. */
   suits?: Array<'number' | 'fast' | 'question' | 'calm' | 'statement'>;
   /** Applied on every frame shape. */
@@ -210,6 +217,8 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Cascading stack: each phrase composed as one block. Heavy italic words sized by their width, small serif words in the gaps, one accent word from the footage; big words can pass behind the speaker.',
     use: 'Motivational clips, punchy interviews, quotes',
     energy: 0.75,
+    // One block, built word by word (1.1 to 2.6 s of speech), then held through the speaker's pause.
+    turn: { minMs: 1300, maxMs: 2900, minWords: 4, maxWords: 8, endOnPause: true, whole: true },
     suits: ['statement'],
     style: {
       lockup: 'cascade',
@@ -240,6 +249,7 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Editorial stack: linking words in a bold sans, meaning words in a large serif italic, one of them red; the whole block fades up together. Big words can pass behind the speaker.',
     use: 'Thoughtful interviews, advice, founder talk',
     energy: 0.45,
+    turn: { minMs: 1300, maxMs: 2900, minWords: 3, maxWords: 8, endOnPause: true, whole: true },
     suits: ['question', 'calm'],
     style: {
       lockup: 'editorial',
@@ -301,6 +311,7 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Poster: thin white linking words against one heavy condensed word in the accent colour from the footage; words slide into place. Big words can pass behind the speaker.',
     use: 'Talks, keynotes, bold statements',
     energy: 0.8,
+    turn: { minMs: 1800, maxMs: 3600, minWords: 2 },
     suits: ['statement'],
     style: {
       lockup: 'poster',
@@ -331,6 +342,7 @@ export const PRESETS: Record<string, Preset> = {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',
     use: 'Following every word as it is said',
     energy: 0.6,
+    turn: { minMs: 3000, maxMs: 4800, minWords: 6 },
     suits: ['fast'],
     style: { font1: 'Poppins', font2: null, animation: 'highlight', minText: 0.06, depth: 'auto', lineHeight: 1.3 },
   },
