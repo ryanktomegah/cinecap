@@ -287,8 +287,16 @@ export interface StyleOptions {
   /**
    * Compose each caption as one typographic block instead of lines of text (docs/lockups.md).
    * 'cascade': heavy words sized by their width, small glue words in the gaps, staggered lines.
+   * 'none' on a caption of a lockup look: this one stays a plain line (a rest).
    */
-  lockup?: 'cascade';
+  lockup?: 'cascade' | 'none';
+  /**
+   * In a lockup look, the share of captions composed as blocks; the others stay plain so the
+   * blocks land (src/visual/rhythm.ts). 1 = every caption that can be, 0 = none. [0.55]
+   */
+  lockupDensity?: number;
+  /** A plain caption: the whole phrase cuts on and off together, with no entrance or exit. */
+  plain?: boolean;
   /** Text behind the speaker. 'off' = never; 'auto' = big key words may tuck behind the person
    *  when the legibility guard passes; 'always' = any word may, still guarded. ['off'] */
   depth?: 'off' | 'auto' | 'always';

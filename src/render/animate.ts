@@ -135,12 +135,12 @@ export function wordAppearMs(word: LaidOutWord, group: LaidOutGroup): number {
 }
 
 /** Which words a group shows before they are spoken: an animation name, or the style itself. */
-export type ShowMode = AnimationStyle | Pick<StyleOptions, 'animation' | 'upcoming'>;
+export type ShowMode = AnimationStyle | Pick<StyleOptions, 'animation' | 'upcoming' | 'plain'>;
 
 /** True when every word of a group is on screen from the group start (highlight, ghost words). */
 export function showsWholeGroup(mode: ShowMode): boolean {
   if (typeof mode === 'string') return mode === 'highlight';
-  return mode.animation === 'highlight' || mode.upcoming === 'ghost';
+  return mode.animation === 'highlight' || mode.upcoming === 'ghost' || mode.plain === true;
 }
 
 /** First moment anything of this group is drawn. */
@@ -189,6 +189,9 @@ export function wordState(style: StyleOptions, word: LaidOutWord, group: LaidOut
   // to the placement slice beginning at 65767 ms, not the preceding camera angle.
   const frameTime = Math.round(tMs);
   if (frameTime >= group.endMs || frameTime < group.startMs) return HIDDEN;
+  // A plain caption swaps in and out whole: measured on edited videos, the quiet captions between
+  // composed ones have no animation at all.
+  if (style.plain) return { visible: true, opacity: 1, scale: 1, dx: 0, dy: 0, blur: 0, chars: Number.POSITIVE_INFINITY, highlight: 0, tracking: 0 };
   const appear = wordAppearMs(word, group);
   const ghost = style.upcoming === 'ghost' && anim !== 'highlight';
   if (!showsWholeGroup(style) && tMs < appear) return HIDDEN;
@@ -286,7 +289,7 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
       break;
     }
     case 'fade': {
-      if (style.lockup) {
+      if (style.lockup && style.lockup !== 'none') {
         // Measured on composed blocks: glue words cut on, heavy words reach full ink in about nine
         // frames at 30 fps along 1 − (1 − t)², in place.
         s.opacity = tier === 'minor' ? 1 : quadOut(dt / LOCKUP_FADE_MS);

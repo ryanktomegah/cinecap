@@ -24,6 +24,8 @@ export type GroupWordsOptions = Partial<GroupingOptions> & {
   minLifeMs?: number;
   /** Prefer breaks where the last word has time to resolve before the next page. */
   minTailMs?: number;
+  /** Weight of a page ending on a function word ("the", "of", "and"). [1] */
+  danglingScale?: number;
   /** Longest pause a filler-only stretch may bridge to join its neighbour. [1500] */
   bridgeMs?: number;
 };
@@ -250,7 +252,10 @@ export function groupWords(words: Word[], opts: GroupWordsOptions = {}): Caption
         // a dangling "of / the / de" is forgiven in proportion to the speaker's own pause there
         // …but a pause short enough to bridge is a hesitation, not a phrase end: forgive only half
         const hesitation = g >= o.breakOnPauseMs && g <= bridge && fillerish[j - 1];
-        cost += danglingPenalty(last) * (hesitation ? 0.5 : 1 - pause);
+        // A composed block ends on its strongest word: a trailing "and / of / been" is weighed more
+        // there, and the speaker's pause no longer excuses it in full.
+        const dangle = opts.danglingScale ?? 1;
+        cost += danglingPenalty(last) * dangle * (hesitation ? 0.5 : Math.max(1 - pause, dangle > 1 ? 0.5 : 0));
         // a preposition + verb-form tail that the next words continue: "the cost of booking | the…"
         if (j - i >= 3 && isVerbTail(words[j - 2]!.text, last) && !LINKERS.has(coreOf(next))) cost += 1.5 * (1 - pause);
         else if (!endsClause(last) && splitsVerbObject(last, next)) cost += 1.5 * (1 - pause);

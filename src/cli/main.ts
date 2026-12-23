@@ -162,6 +162,7 @@ program
   .option('--visual-story <source>', 'enable visual direction with auto, off (rules only), or a matching score JSON')
   .option('--no-director', 'same key-word treatment on every caption (no per-caption variety)')
   .option('--seed <n>', 'pick a different take of the per-caption variety', num(0, 1e9))
+  .option('--density <share>', 'block looks (cascade): share of captions composed as a block, 0 to 1; the rest stay plain (default 0.55)', num(0, 1))
   .option('--safe-area <area>', 'strict safe area: social, none, or top,right,bottom,left fractions (portrait defaults to social with a chest fallback)')
   .option('--avoid <list>', 'what captions keep clear of besides faces: text,objects,salient (default all), or none', (v: string) => {
     try {
@@ -227,6 +228,7 @@ program
     }
     if (o.director === false) style.director = 'off';
     if (o.seed !== undefined) style.seed = o.seed;
+    if (o.density !== undefined) style.lockupDensity = o.density;
     if (o.safeArea) style.safeArea = parseSafeArea(o.safeArea);
     if (o.shadow === false) style.shadow = { enabled: false, color: '#000000', blur: 0, opacity: 0 };
 

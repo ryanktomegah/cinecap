@@ -66,12 +66,27 @@ area and the renderer.
   along 1 − (1 − t)². Earlier words stay while later ones arrive.
 - **Seed:** a hash of `style.seed` and the phrase, so a phrase always composes the same way and
   `--seed` gives another take.
-- **Phrases:** the preset groups 3 to 6 words. Key-word effects (`--fx`) are off in a lockup.
+- **Phrases:** the preset groups 3 to 6 words, and a caption ending on a function word costs more
+  than in the line looks. Key-word effects (`--fx`) are off in a lockup.
+
+## Rhythm: blocks and rests
+
+`src/visual/rhythm.ts` decides which captions are composed and which stay plain. Each caption is
+scored from what it says, using the speech director's reading: a number (3.2), a question (3.1) or
+a strong sentence ending (2 to 3) outranks ordinary speech (1 to 2); an aside never asks for a
+block; the opening and closing captions get a lift. The best `style.lockupDensity` share become
+blocks (`--density`, default 0.55; 1 composes everything, 0 nothing). Runs are then broken: never
+more than three blocks or three rests in a row where the captions allow it. A caption needs a
+non-glue word and 450 ms on screen to be a block.
+
+A rest uses the preset's `rest` style: one small line in the look's sans, every word the same
+size, no accent. It swaps in and out whole (`style.plain`): the studied edits give their quiet
+captions no animation at all.
 
 ## Status
 
 Built: the composer, the `cascade` look, its motion and depth. Checked on a landscape clip (words
-passing behind the speaker) and a portrait clip. Not built yet: choosing when a caption is
-composed and when it rests (every caption is a block today), colour per block from the picture
+passing behind the speaker), a portrait clip and a two-speaker interview with cuts. Built: the
+rhythm of blocks and rests. Not built yet: colour per block from the picture
 behind it, legibility on bright backgrounds, and the other lockups (hero word with tucked lines,
 alternating two-face stack).

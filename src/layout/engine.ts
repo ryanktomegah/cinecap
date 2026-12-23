@@ -943,7 +943,7 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   let bbox: Box = { x: rx, y: ry, w: 0, h: 0 };
   // A lockup look composes the phrase as one block; everything after (depth tuck, face and
   // safe-area guards) treats its words like any others.
-  const locked = style.lockup ? lockupLayout(input, prep.units.map((u) => u.tok)) : null;
+  const locked = style.lockup && style.lockup !== 'none' ? lockupLayout(input, prep.units.map((u) => u.tok)) : null;
   if (locked) {
     words.push(...locked.words);
     ink.push(...locked.ink);

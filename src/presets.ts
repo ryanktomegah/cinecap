@@ -14,6 +14,11 @@ export interface Preset {
    * word's treatment changes. A user's own flags still win over these.
    */
   treatments?: Partial<Record<Treatment, Partial<StyleOptions>>>;
+  /**
+   * Lockup looks: the style of the captions that are not composed as a block (the rests). Same
+   * type family, small and still, so the blocks stand out against them.
+   */
+  rest?: Partial<StyleOptions>;
 }
 
 const key = (size: number, weight: number) => ({ key: { size, weight } });
@@ -186,8 +191,20 @@ export const PRESETS: Record<string, Preset> = {
       keyDecoration: 'none',
       depth: 'auto',
       shadow: { enabled: true, color: '#000000', blur: 16, opacity: 0.45 },
+      lockupDensity: 0.55,
     },
     grouping: { minWords: 3, maxWords: 6, maxChars: 44, maxKeyWords: 1, maxGroupMs: 3600 },
+    rest: {
+      lockup: 'none',
+      plain: true,
+      font2: null,
+      uniformSize: true,
+      typeScale: { minor: { size: 1, weight: 650 }, normal: { size: 1, weight: 650 }, key: { size: 1, weight: 650 } },
+      accentKeyWords: false,
+      depth: 'off',
+    },
+    landscape: { baseSize: 0.03 },
+    portrait: { baseSize: 0.056 },
   },
   karaoke: {
     description: 'Whole caption shown dim, the spoken word lit with an accent box.',

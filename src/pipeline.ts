@@ -35,6 +35,7 @@ import { directEffects } from './render/fx-director.js';
 import { sampleBackdrop } from './render/backdrop.js';
 import { adaptInk, composeVisual, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
 import { selectDirection } from './visual/direction.js';
+import { scoreRhythm } from './visual/rhythm.js';
 import { readStory } from './visual/story.js';
 
 export interface LlmConfig {
@@ -252,7 +253,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   // while the subtitles and transcript keep a single, uninterrupted cue.
   const words = transcript.words.filter((w) => w.startMs < scene.video.durationMs && w.endMs > 0)
     .map((w) => ({ ...w, startMs: Math.max(0, w.startMs), endMs: Math.min(w.endMs, scene.video.durationMs) }));
-  const grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language, minTailMs: visual ? 240 : undefined }), scene.video.durationMs, job.fromMs, job.toMs);
+  const grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language, minTailMs: visual ? 240 : undefined,
+    danglingScale: style.lockup && style.lockup !== 'none' ? 2.5 : undefined }), scene.video.durationMs, job.fromMs, job.toMs);
   const emphasised = await emphasis.assign(grouped, transcript.language, { maxKeyWords: grouping.maxKeyWords });
   // Director: a treatment per caption from its content (number, punchline, question, aside),
   // turned into per-caption style overrides by the preset. The user's own flags still win.
@@ -260,11 +262,18 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const groups = directed || visual
     ? direct(emphasised, transcript.language, { seed: style.seed ?? 0, cutsMs: scene.cuts })
     : emphasised;
-  const groupStyles = groups.map((g) => {
+  // Lockup looks: which captions are composed as a block and which rest as a plain line.
+  const composed = !!style.lockup && style.lockup !== 'none';
+  const rhythm = composed && preset.rest
+    ? scoreRhythm(groups, transcript.language, { density: style.lockupDensity ?? 0.55 }, { seed: style.seed ?? 0, cutsMs: scene.cuts })
+    : undefined;
+  const groupStyles = groups.map((g, i) => {
+    if (rhythm?.[i]!.weight === 'rest') return mergePartial(preset.rest, job.style, { lockup: 'none' });
     const t = directed && g.treatment ? preset.treatments![g.treatment] : undefined;
     return t ? mergePartial(t, job.style) : undefined;
   });
   log('groups', `${groups.length} captions (emphasis: ${emphasis.name}${directed ? `, director: ${treatmentSummary(groups)}` : ''})`);
+  if (rhythm) log('rhythm', `${rhythm.filter((r) => r.weight === 'block').length} composed, ${rhythm.filter((r) => r.weight === 'rest').length} plain`);
 
   const story = visual ? await readStory(job.visualStory ?? 'auto', input, scene.video.durationMs, words, log) : [];
   const plan = visual ? planVisual(groups, transcript.language, story) : undefined;
@@ -382,7 +391,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   }
   // The effect director picks which key words get which effect, now that the layout is final.
   // Key-word effects assume a word on a line of text; a composed block has its own emphasis.
-  if (timeline.style.fxAuto && !timeline.style.lockup) {
+  if (timeline.style.fxAuto && (!timeline.style.lockup || timeline.style.lockup === 'none')) {
     directEffects(timeline);
     const n = (fx: string) => timeline.groups.flatMap((g) => g.words).filter((w) => w.fx?.includes(fx as never)).length;
     log('effects', `${n('invert')} invert, ${n('bar')} bar, ${n('glitch')} glitch (mixed by meaning)`);
