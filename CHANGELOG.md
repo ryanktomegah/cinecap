@@ -7,6 +7,11 @@
   same frame and the same words, numbered, with what it suits. Made for choosing, and for an
   assistant to show a person what cinecap can do before captioning. `cinecap presets --json` and
   `cinecap looks --json` give the list to scripts.
+- **`cinecap looks --reel`: every look in one video.** The recording is cut into sections at
+  pauses between sentences and each section plays in a different look. A title card announces
+  each look as it starts (its number, name and what it suits), with a sound whose loudest moment
+  lands on the card, 6 dB under the voice's own peaks; the name then stays small in the corner.
+  `--only a,b,c` compares a few; `--title-sound <file>` or `none`, `--no-titles`, `--no-labels`.
 - **`cascade`: a look that composes each phrase as one block** (`-p cascade`). Heavy italic words
   are sized by their width, so a short word is set huge and a long one smaller; small serif words
   sit in the gaps; lines interlock and step sideways; one word takes the accent colour from the

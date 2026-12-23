@@ -94,6 +94,10 @@ the transcript and takes a few seconds. Then:
 3. Ask which they want. If they say "you choose", use your pick and say which it is.
 
 `--only cascade,editorial,hero` limits the image to a short list; `--at 42` shows another moment.
+A still cannot show motion. When the user hesitates between two or three looks, make a short reel
+of just those: `cinecap looks talk.mp4 --reel --only cascade,hero -t talk.transcript.json` plays
+the recording with each look in turn, named in the corner (it renders the whole video, so it
+takes as long as captioning it).
 Skip this step when the user already named a look, or asked for a quick result with no questions.
 
 | Look | Use it for |

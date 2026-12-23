@@ -10,7 +10,7 @@ import { captionVideo, defaultOutput, getTranscript, renderTimelineFile, type Ll
 import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.js';
 import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
-import { looksSheet } from '../looks.js';
+import { looksReel, looksSheet } from '../looks.js';
 import { registerScore } from './score.js';
 import { ANIMATION_STYLES } from '../render/animate.js';
 
@@ -388,9 +388,28 @@ program
   .option('-m, --model <name>', 'speech model (see caption --help)', 'auto')
   .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
   .option('--vocab <words>', VOCAB_HELP)
+  .option('--reel', 'make a video instead: the whole recording, a different look in each section, named in the corner')
+  .option('--no-labels', 'with --reel: leave the look names off')
+  .option('--no-titles', 'with --reel: no title card as each look starts')
+  .option('--title-sound <file>', 'with --reel: sound played as each title arrives, or "none" (default: the bundled swish)')
   .option('--json', 'print the list of looks and their tile numbers as JSON')
-  .action(async (input: string, o: { output?: string; at?: number; only?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
+  .action(async (input: string, o: { reel?: boolean; labels?: boolean; titles?: boolean; titleSound?: string; output?: string; at?: number; only?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
     const inPath = resolve(input);
+    if (o.reel) {
+      const out = resolve(o.output ?? inPath.replace(/\.[^./\\]+$/, '') + '.looks.mp4');
+      const reel = await looksReel({
+        input: inPath, output: out, only: o.only?.split(',').map((x) => x.trim()).filter(Boolean), labels: o.labels, titles: o.titles,
+        titleSound: o.titleSound === undefined || o.titleSound === 'none' ? o.titleSound : resolve(o.titleSound),
+        transcript: o.transcript ? resolve(o.transcript) : undefined, model: o.model, language: o.language, vocab: o.vocab,
+        log: (stage, detail) => { if (!o.json) process.stderr.write(`• ${stage}  ${detail ?? ''}\n`); },
+      });
+      if (o.json) process.stdout.write(`${JSON.stringify(reel, null, 2)}\n`);
+      else {
+        for (const r of reel.sections) process.stdout.write(`${r.fromS.toFixed(1).padStart(6)}–${r.toS.toFixed(1).padEnd(6)} ${r.name.padEnd(12)} ${r.use}\n`);
+        process.stdout.write(`✓ ${reel.sections.length} looks in one video → ${reel.output}\n`);
+      }
+      return;
+    }
     const output = resolve(o.output ?? inPath.replace(/\.[^./\\]+$/, '') + '.looks.jpg');
     const result = await looksSheet({
       input: inPath, output, atMs: o.at === undefined ? undefined : Math.round(o.at * 1000),
