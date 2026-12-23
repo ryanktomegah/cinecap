@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### New
+- **`cinecap export`: editable captions for After Effects.** From a saved timeline it writes a
+  script that rebuilds the captions as live text: one text layer per word with its typeface, size,
+  colour, tracking, position, timing and fade, under one null per caption. The script reports any
+  font that is not installed. Words that pass behind the speaker are marked, since After Effects
+  needs its own matte for that.
 - **`cinecap mix`: a few looks woven through one video.** The look changes every caption or two
   (about 1.5 to 3.5 s), to keep the eye. Each turn is read for what is being said (pace, a number,
   a question, a short statement) and takes the look that suits it, judged against the rest of the

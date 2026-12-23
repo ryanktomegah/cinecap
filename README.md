@@ -108,6 +108,16 @@ cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
 
 ### Looks
 
+### Hand it to an editor
+
+`--timeline edit.json` saves the edit. From it:
+
+| Editor | What to give them | How editable |
+| --- | --- | --- |
+| After Effects | `cinecap export edit.json --to aftereffects` writes a script (`.jsx`); they run it with File > Scripts > Run Script File | Fully: one live text layer per word (typeface, size, colour, tracking, position, timing, fade), one null per caption to move or scale it whole |
+| Premiere Pro, DaVinci Resolve, Final Cut, CapCut | `--overlay` writes a transparent captions-only `.mov` to lay over the footage; `--srt` / `--vtt` give the words as a subtitle track | The overlay can be moved, scaled, trimmed and graded, not retyped; the subtitle track is plain editable text |
+| cinecap itself | edit `edit.json` (words, colours, positions, times) and run `cinecap render edit.json -o out.mp4` | Fully |
+
 Not sure which look fits? `cinecap looks talk.mp4` draws every look on a frame of your own video,
 numbered, in one image (`talk.looks.jpg`). `cinecap looks talk.mp4 --reel` makes a video instead:
 the whole recording, a different look in each section, each announced by a title card and a

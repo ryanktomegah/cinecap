@@ -12,6 +12,7 @@ import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
 import { looksReel, looksSheet } from '../looks.js';
 import { mixVideo } from '../mix.js';
+import { aeCaptions, aeFonts, afterEffectsScript } from '../export/aftereffects.js';
 import { registerScore } from './score.js';
 import { ANIMATION_STYLES } from '../render/animate.js';
 
@@ -376,6 +377,24 @@ program
       return;
     }
     for (const [name, p] of Object.entries(PRESETS)) process.stdout.write(`${name.padEnd(12)} ${p.use}. ${p.description}\n`);
+  });
+
+program
+  .command('export')
+  .description('export a saved timeline as editable captions for an editing app: live text an editor can retype, restyle, move and retime')
+  .argument('<timeline>', 'timeline JSON from --timeline')
+  .addOption(new Option('--to <app>', 'aftereffects: a script (.jsx) that builds a composition with one text layer per word').choices(['aftereffects']).default('aftereffects'))
+  .option('-o, --output <file>', 'file to write (default: <timeline>.jsx)')
+  .option('--video <file>', 'the recording to place under the captions (default: the one the timeline was made from)')
+  .action(async (timelinePath: string, o: { to: string; output?: string; video?: string }) => {
+    const file = resolve(timelinePath);
+    const timeline = JSON.parse(await readFile(file, 'utf8')) as Timeline;
+    if (timeline.version !== 1) throw new Error(`Unsupported timeline version ${String(timeline.version)}`);
+    const output = resolve(o.output ?? file.replace(/(\.timeline)?\.json$/i, '') + '.jsx');
+    const captions = aeCaptions(timeline);
+    await writeFile(output, afterEffectsScript(timeline, o.video ? resolve(o.video) : undefined));
+    process.stdout.write(`✓ ${captions.length} captions, ${captions.reduce((n, c) => n + c.words.length, 0)} words → ${output}\n`);
+    process.stdout.write(`  In After Effects: File > Scripts > Run Script File. Fonts to install first: ${aeFonts(captions).join(', ')}\n`);
   });
 
 program

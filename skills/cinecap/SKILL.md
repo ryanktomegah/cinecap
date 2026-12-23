@@ -115,6 +115,16 @@ Skip this step when the user already named a look, or asked for a quick result w
 
 Every look can put its big key word behind the speaker (`--depth off` turns it off).
 
+### When the user will keep editing
+
+If the user, or their editor, will finish the video in another app, save the edit with
+`--timeline edit.json` and hand over the form that app can change:
+
+- After Effects: `cinecap export edit.json --to aftereffects` (a `.jsx` script that builds live
+  text layers; tell them which fonts it lists).
+- Premiere, DaVinci Resolve, Final Cut, CapCut: `--overlay` for a transparent captions-only video
+  to lay over the footage, and `--srt` for the words as editable subtitles.
+
 ### More than one look in a video
 
 A video can carry several looks, woven together: each passage takes the look that suits what is
