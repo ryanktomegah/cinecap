@@ -108,6 +108,10 @@ cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
 
 ### Looks
 
+Not sure which look fits? `cinecap looks talk.mp4` draws every look on a frame of your own video,
+numbered, in one image (`talk.looks.jpg`). `cinecap presets` lists them with what each suits;
+`--json` on either gives the list to a script or an assistant.
+
 | Preset | Key word | Depth |
 |---|---|---|
 | `headline` | Bold sans block; serif italic or heavy and underlined | auto |

@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### New
+- **`cinecap looks`: see every look on your own video.** One image with each look drawn on the
+  same frame and the same words, numbered, with what it suits. Made for choosing, and for an
+  assistant to show a person what cinecap can do before captioning. `cinecap presets --json` and
+  `cinecap looks --json` give the list to scripts.
 - **`cascade`: a look that composes each phrase as one block** (`-p cascade`). Heavy italic words
   are sized by their width, so a short word is set huge and a long one smaller; small serif words
   sit in the gaps; lines interlock and step sideways; one word takes the accent colour from the

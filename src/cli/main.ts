@@ -10,6 +10,7 @@ import { captionVideo, defaultOutput, getTranscript, renderTimelineFile, type Ll
 import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.js';
 import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
+import { looksSheet } from '../looks.js';
 import { registerScore } from './score.js';
 import { ANIMATION_STYLES } from '../render/animate.js';
 
@@ -365,9 +366,43 @@ program
 
 program
   .command('presets')
-  .description('list look presets')
-  .action(() => {
-    for (const [name, p] of Object.entries(PRESETS)) process.stdout.write(`${name.padEnd(12)} ${p.description}\n`);
+  .description('list the looks (presets): what each one is and the kind of video it suits')
+  .option('--json', 'machine-readable list: name, use, description, block (composes phrases as blocks)')
+  .action((o: { json?: boolean }) => {
+    if (o.json) {
+      const list = Object.entries(PRESETS).map(([name, p]) => ({ name, use: p.use, description: p.description, block: !!p.style.lockup }));
+      process.stdout.write(`${JSON.stringify(list, null, 2)}\n`);
+      return;
+    }
+    for (const [name, p] of Object.entries(PRESETS)) process.stdout.write(`${name.padEnd(12)} ${p.use}. ${p.description}\n`);
+  });
+
+program
+  .command('looks')
+  .description('show every look on a frame of your own video, as one labelled image to choose from')
+  .argument('<input>', 'video file')
+  .option('-o, --output <file>', 'image to write, .jpg or .png (default: <input>.looks.jpg)')
+  .option('--at <s>', 'moment of the video to show, in seconds (default: the strongest caption in the first seconds)', num(0, 1e7))
+  .option('--only <names>', 'only these looks, comma list, in this order')
+  .option('-t, --transcript <file>', 'use an existing transcript instead of transcribing')
+  .option('-m, --model <name>', 'speech model (see caption --help)', 'auto')
+  .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
+  .option('--vocab <words>', VOCAB_HELP)
+  .option('--json', 'print the list of looks and their tile numbers as JSON')
+  .action(async (input: string, o: { output?: string; at?: number; only?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
+    const inPath = resolve(input);
+    const output = resolve(o.output ?? inPath.replace(/\.[^./\\]+$/, '') + '.looks.jpg');
+    const result = await looksSheet({
+      input: inPath, output, atMs: o.at === undefined ? undefined : Math.round(o.at * 1000),
+      only: o.only?.split(',').map((s) => s.trim()).filter(Boolean),
+      transcript: o.transcript ? resolve(o.transcript) : undefined, model: o.model, language: o.language, vocab: o.vocab,
+      log: (stage, detail) => { if (!o.json) process.stderr.write(`• ${stage}  ${detail ?? ''}\n`); },
+    });
+    if (o.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    else {
+      for (const l of result.looks) process.stdout.write(`${String(l.tile).padStart(2)}. ${l.name.padEnd(12)} ${l.use}\n`);
+      process.stdout.write(`✓ ${result.looks.length} looks → ${result.output}\n`);
+    }
   });
 
 program.parseAsync().catch((err: unknown) => {

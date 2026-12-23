@@ -77,6 +77,25 @@ If a passage is unintelligible, leave it as it is and tell the user.
 
 ## 4. Choose a look
 
+**Show the user the looks on their own video before choosing for them.** Most people do not know
+what cinecap can do, and a name like "editorial" means nothing to them. One command draws every
+look on a frame of their video, numbered, in one image:
+
+```
+cinecap looks talk.mp4 -t talk.transcript.json --json
+```
+
+It writes `talk.looks.jpg` and prints each look's name, tile number and what it suits. It reuses
+the transcript and takes a few seconds. Then:
+
+1. Show the user the image.
+2. Recommend two or three looks for this video in one line each, saying why (who is speaking, the
+   mood, where it will be posted), and name the one you would pick.
+3. Ask which they want. If they say "you choose", use your pick and say which it is.
+
+`--only cascade,editorial,hero` limits the image to a short list; `--at 42` shows another moment.
+Skip this step when the user already named a look, or asked for a quick result with no questions.
+
 | Look | Use it for |
 |---|---|
 | `headline` (default for 16:9) | Interviews, podcasts. A bold block beside the face, with a heavy, underlined or serif-italic key word. |
@@ -92,7 +111,12 @@ If a passage is unintelligible, leave it as it is and tell the user.
 
 Every look can put its big key word behind the speaker (`--depth off` turns it off).
 
-Keep the default unless the user asks for something else or the content clearly calls for another look.
+`cascade`, `editorial`, `hero` and `poster` are the block looks: they compose the strongest
+captions as a title-like block and leave the others as small plain lines, so the blocks land.
+`--density 0.8` composes more of them, `--density 0.3` fewer; `--seed 2` gives another
+arrangement of the same blocks.
+
+Without an answer from the user, keep the default unless the content clearly calls for another look.
 Each caption already varies by content: numbers come out big, punchlines are underlined, asides stay quiet.
 
 ## 5. Render a short test, then the whole video

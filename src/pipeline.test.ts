@@ -51,3 +51,21 @@ it('does not matte the entire original caption when a visual slice starts much l
   const spans = behindSpans({ groups: [{ startMs: 2000, endMs: 3000, words: [{ startMs: 1000, depth: 'behind' }] }] } as never);
   expect(spans).toEqual([{ fromMs: 1800, toMs: 3000 }]);
 });
+
+describe('looks menu', () => {
+  it('every look says what it is and what it suits, in a line a person can read', () => {
+    for (const [name, p] of Object.entries(PRESETS)) {
+      expect(p.use.length, name).toBeGreaterThan(8);
+      expect(p.use.length, name).toBeLessThan(60);
+      expect(p.description.length, name).toBeGreaterThan(30);
+    }
+  });
+  it('every block look has a rest style and a density', () => {
+    for (const [name, p] of Object.entries(PRESETS)) {
+      if (!p.style.lockup) continue;
+      expect(p.rest?.lockup, name).toBe('none');
+      expect(p.rest?.plain, name).toBe(true);
+      expect(p.style.lockupDensity, name).toBeGreaterThan(0);
+    }
+  });
+});
