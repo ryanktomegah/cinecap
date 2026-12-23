@@ -231,11 +231,13 @@ export interface AutoOptions {
   safeArea?: SafeArea;
   /** In a portrait social layout, allow a lower chest band when the primary region is too small. */
   bodyFallback?: boolean;
+  /** Offer a shallow alternative inside an explicit portrait safe area. */
+  compactFallback?: boolean;
   /** What to keep clear of besides faces. Default AVOID_ALL. */
   avoid?: AvoidSet;
 }
 
-type AutoParams = Required<Omit<AutoOptions, 'safeArea' | 'bodyFallback' | 'avoid'>>;
+type AutoParams = Required<Omit<AutoOptions, 'safeArea' | 'bodyFallback' | 'compactFallback' | 'avoid'>>;
 
 const AUTO_DEFAULTS: AutoParams = {
   moveThreshold: 0.12,
@@ -571,6 +573,29 @@ interface CaptionPlacement {
   sourceIndex: number;
   faces: Box[];
   bodyRegion?: Region;
+  compactRegion?: Region;
+}
+
+// The normal placement search rejects shallow strips. A short line can still fit
+// between a moving chin and the social controls. Check the whole slice before
+// comparing the measured type against the normal layout.
+export function compactRegion(safe: Safe, faces: Box[], obstacles: Box[]): Region | undefined {
+  const w = safe.r - safe.l - 0.02;
+  if (!faces.length || w < 0.4) return undefined;
+  let top = safe.b, bottom = safe.t;
+  for (const face of faces) {
+    top = Math.min(top, face.y - 0.01);
+    bottom = Math.max(bottom, face.y + face.h + 0.01);
+  }
+  const bands = [[bottom, safe.b - 0.005], [safe.t + 0.005, top]] as const;
+  let best: Region | undefined;
+  for (const [y, end] of bands) {
+    if (end - y < 0.02) continue;
+    const band = region(safe.l + 0.01, y, w, end - y, 'center', 'middle');
+    const clear = avoidBoxes(band, obstacles, 0.4, 0.02);
+    if (clear && (!best || clear.w * clear.h > best.w * best.h)) best = clear;
+  }
+  return best;
 }
 
 function portraitBodyRegion(seg: Segment, faces: Box[], safe: Safe): Region | undefined {
@@ -633,7 +658,11 @@ export function planCaptionPlacement(
       const finalRegion = avoidBoxes(fallback, faces, 0.08, 0.06) ??
         avoidBoxes(wholeFrame, [...faces, ...(seg.text ?? []), ...(seg.objects ?? [])], 0.08, 0.06) ?? fallback;
       const bodyRegion = portrait && options.bodyFallback ? portraitBodyRegion(seg, faces, safe) : undefined;
-      slices.push({ group: slice, sourceIndex, region: finalRegion, faces, ...(bodyRegion ? { bodyRegion } : {}) });
+      const compact = portrait && options.compactFallback
+        ? compactRegion(safe, faces, [...(seg.text ?? []), ...(seg.glyphs ?? []), ...(seg.objects ?? [])])
+        : undefined;
+      slices.push({ group: slice, sourceIndex, region: finalRegion, faces,
+        ...(bodyRegion ? { bodyRegion } : {}), ...(compact ? { compactRegion: compact } : {}) });
     });
   });
   return slices;

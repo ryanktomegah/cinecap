@@ -441,7 +441,7 @@ export function ffmpegArgs(
 
 /** Signature of everything drawFrame depends on at tMs (to detect unchanged frames). */
 function stateKey(timeline: Timeline, tMs: number): string {
-  let key = '';
+  let key = timeline.sideLight ?? '';
   for (const { g, style } of visibleGroups(timeline, tMs)) {
     key += `|${g.id}:`;
     if (style.textBg.enabled) key += 'bg';

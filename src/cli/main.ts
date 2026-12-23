@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { existsSync } from 'node:fs';
-import { SOCIAL_SAFE_AREA, type AnimationStyle, type PositionPreset, type SafeArea, type StyleOptions, type Timeline } from '../core/types.js';
+import { SOCIAL_SAFE_AREA, type PositionPreset, type SafeArea, type StyleOptions, type Timeline } from '../core/types.js';
 import { registerFonts } from '../layout/index.js';
 import { auditionSound } from '../render/encode.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -11,8 +11,8 @@ import { formatTranscriptJson, parseFix, transcriptText } from '../speech/index.
 import { parseAvoid } from '../vision/index.js';
 import { PRESETS } from '../presets.js';
 import { registerScore } from './score.js';
+import { ANIMATION_STYLES } from '../render/animate.js';
 
-const ANIMATIONS: AnimationStyle[] = ['pop', 'slide', 'fade', 'bounce', 'typewriter', 'wave', 'cinematic', 'highlight'];
 const POSITIONS: PositionPreset[] = [
   'auto', 'top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right',
 ];
@@ -133,13 +133,13 @@ program
   .option('--overlay', 'write a transparent captions-only overlay (.mov ProRes 4444 or .webm) instead of burning in')
   .option('--no-video', 'skip rendering video (use with --timeline / --srt / --vtt / --preview)')
   .addOption(new Option('-p, --preset <name>', 'look preset (default: stack for tall video, headline for wide)').choices(Object.keys(PRESETS)))
-  .addOption(new Option('-a, --animation <style>', 'word animation').choices(ANIMATIONS))
+  .addOption(new Option('-a, --animation <style>', 'word animation').choices(ANIMATION_STYLES))
   .addOption(new Option('--position <where>', 'caption placement').choices(POSITIONS))
   .option('--font1 <family>', 'font for most words')
   .option('--font2 <family>', 'font for key words')
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
-  .option('--fx <list>', 'key-word effects. auto (default): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
+  .option('--fx <list>', 'key-word effects. auto (default outside visual direction): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
@@ -158,6 +158,8 @@ program
   .option('--stroke-width <px>', 'outline width', num(0, 8))
   .option('--no-shadow', 'remove the soft drop shadow')
   .option('--depth <mode>', 'text behind the speaker: off, auto (big key words) or always')
+  .option('--visual-director', 'direct typography and motion from the story, speech and available space')
+  .option('--visual-story <source>', 'enable visual direction with auto, off (rules only), or a matching score JSON')
   .option('--no-director', 'same key-word treatment on every caption (no per-caption variety)')
   .option('--seed <n>', 'pick a different take of the per-caption variety', num(0, 1e9))
   .option('--safe-area <area>', 'strict safe area: social, none, or top,right,bottom,left fractions (portrait defaults to social with a chest fallback)')
@@ -197,7 +199,7 @@ program
     if (o.accent === false) style.accentKeyWords = false;
     if (typeof o.accent === 'string') style.accentOverride = o.accent;
     if (Array.isArray(o.fx) && o.fx.length > 0) style.fx = o.fx;
-    else if (o.fx !== 'none') style.fxAuto = true;
+    else if (o.fx === 'auto' || (o.fx !== 'none' && (o.preset || !(o.visualDirector || o.visualStory)))) style.fxAuto = true;
     if (o.ghost) style.upcoming = 'ghost';
     if (o.align) style.lineAlign = o.align;
     if (o.uppercase) style.uppercase = true;
@@ -234,6 +236,8 @@ program
     const result = await captionVideo({
       input,
       preset: o.preset,
+      visualDirector: o.visualDirector,
+      visualStory: o.visualStory,
       output: o.video === false ? undefined : (o.output ?? defaultOutput(input, mode)),
       mode,
       transcript: o.transcript,

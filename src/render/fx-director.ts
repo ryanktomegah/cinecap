@@ -55,6 +55,9 @@ export function directEffects(timeline: Timeline, allowed: readonly KeyFx[] = ['
   if (timeline.groups.some((g) => g.words.some((w) => w.fx))) return;
   const used: Array<{ fx: KeyFx; atMs: number }> = [];
   for (const g of timeline.groups) {
+    // Do not punctuate protected dialogue or a reflective line with a surprise glitch.
+    if (g.visual && !['impact', 'figure', 'contrast'].includes(g.visual.role)) continue;
+    if (g.visual && ['tight', 'fast', 'rest', 'simplified'].includes(g.visual.fit)) continue;
     const w = accentWord(g);
     if (!w) continue;
     const role = g.treatment ?? inferRole(g, w);

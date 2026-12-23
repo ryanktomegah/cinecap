@@ -97,6 +97,15 @@ cinecap fonts                                      # list fonts
 
 Text behind the speaker costs about 8 s of computing per second of caption that uses it, the first time only (person mattes are cached in `~/.cache/cinecap/mattes`). Use `--depth off` for a fast draft.
 
+### Visual director
+
+Try the [experimental visual director](docs/visual-director.md) to vary type, emphasis and motion with the story and available space. Review each decision in the timeline or reuse an existing sound plan from the same edit.
+
+```sh
+cinecap caption talk.mp4 --visual-director --timeline directed.json -o directed.mp4
+cinecap caption talk.mp4 --visual-story score.json -o coordinated.mp4
+```
+
 ### Looks
 
 | Preset | Key word | Depth |
@@ -118,7 +127,9 @@ The accent colour is picked from the footage (its strongest colour, lightened); 
 | Option | Meaning |
 |---|---|
 | `-p, --preset` | look (see above); default `stack` for 9:16 and `headline` for 16:9 |
-| `-a, --animation` | `float`, `slam`, `pop`, `slide`, `fade`, `bounce`, `typewriter`, `wave`, `cinematic`, `highlight` |
+| `--visual-director` | adapt typography, animation and composition to each phrase and shot |
+| `--visual-story <source>` | enable visual direction with `auto`, `off` (rules only), or a matching score JSON file |
+| `-a, --animation` | `focus`, `float`, `slam`, `pop`, `slide`, `fade`, `bounce`, `typewriter`, `wave`, `cinematic`, `highlight` |
 | `--depth` | text behind the speaker: `off`, `auto` (big key words), `always` |
 | `--no-director`, `--seed` | turn off per-caption variety, or pick another take |
 | `--safe-area` | `social` (strict), `none`, or `top,right,bottom,left` fractions; automatic portrait uses a lower chest fallback when needed |

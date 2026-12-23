@@ -32,6 +32,9 @@ import {
 import { analyzeScene, AVOID_ALL, planCaptionPlacement, computeMattes, openMattes, type AvoidSet } from './vision/index.js';
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 import { directEffects } from './render/fx-director.js';
+import { sampleBackdrop } from './render/backdrop.js';
+import { adaptInk, composeVisual, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
+import { readStory } from './visual/story.js';
 
 export interface LlmConfig {
   provider: 'openai' | 'anthropic';
@@ -44,6 +47,9 @@ export interface CaptionJob {
   input: string;
   /** Preset name (see src/presets.ts). Default: per frame shape (DEFAULT_PRESET). */
   preset?: string;
+  visualDirector?: boolean;
+  /** Optional matching score plan path, auto (local model if installed), or off (rules). */
+  visualStory?: string;
   /** Video output. Omit for analysis-only runs (timeline / subtitles / preview). */
   output?: string;
   mode?: 'burn' | 'overlay';
@@ -193,6 +199,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const log = job.log ?? (() => {});
   const progress = job.progress ?? (() => {});
   const input = resolve(job.input);
+  const visual = !!job.visualDirector || job.visualStory !== undefined;
+  if (visual && job.style?.director === 'off') throw new Error('Visual direction conflicts with --no-director.');
   const families = registerFonts(job.fonts);
   // Fail on bad fonts / presets before any slow work.
   if (job.preset) resolvePreset(job.preset, true);
@@ -224,7 +232,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
 
   const portrait = scene.video.height > scene.video.width;
   const { name: presetName, preset } = resolvePreset(job.preset, portrait);
-  const style = mergeStyle(preset.style, portrait ? preset.portrait : preset.landscape, job.style);
+  const style = mergeStyle(preset.style, portrait ? preset.portrait : preset.landscape,
+    visual && !job.preset ? { colorOverride: null, depth: 'off', fxAuto: false } : undefined, job.style);
   // 9:16 video mostly ends up in a social app: keep clear of its buttons and description by default.
   if (!style.safeArea && portrait) style.safeArea = SOCIAL_SAFE_AREA;
   const grouping: GroupingOptions = { ...DEFAULT_GROUPING, ...preset.grouping, ...job.grouping };
@@ -243,7 +252,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   // Director: a treatment per caption from its content (number, punchline, question, aside),
   // turned into per-caption style overrides by the preset. The user's own flags still win.
   const directed = style.director === 'on' && preset.treatments;
-  const groups = directed
+  const groups = directed || visual
     ? direct(emphasised, transcript.language, { seed: style.seed ?? 0, cutsMs: scene.cuts })
     : emphasised;
   const groupStyles = groups.map((g) => {
@@ -252,24 +261,76 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   });
   log('groups', `${groups.length} captions (emphasis: ${emphasis.name}${directed ? `, director: ${treatmentSummary(groups)}` : ''})`);
 
-  const placements = planCaptionPlacement(groups, scene, style.position, {
+  const story = visual ? await readStory(job.visualStory ?? 'auto', input, scene.video.durationMs, words, log) : [];
+  const plan = visual ? planVisual(groups, transcript.language, story) : undefined;
+  if (plan) log('visual', story.length ? `${story.length} story passages` : 'transcript and shot cues');
+  const placements = planCaptionPlacement(plan?.map(p => p.group) ?? groups, scene, style.position, {
     safeArea: style.safeArea,
     // An explicitly set safe area is a hard user constraint. The portrait default can use the
     // lower chest when a strict social region would make the captions unreadable.
+    compactFallback: visual && !!job.style?.safeArea,
     bodyFallback: portrait && job.style?.safeArea === undefined,
     avoid,
   });
   const visualGroups = placements.map((p) => p.group);
-  const regions = placements.map((p) => p.region);
+  const editorial = visual && !job.preset && style.position === 'auto';
+  const regions = placements.map((p) => editorial ? editorialRegion(p.region, scene) : p.region);
+  const choices = plan && placements.map((p, i) => composeVisual(plan[p.sourceIndex]!, regions[i]!, scene, !!job.preset));
   const layoutOpts = {
     language: transcript.language,
-    groupStyles: placements.map((p) => groupStyles[p.sourceIndex]),
-    protectedFaces: placements.map((p) => p.faces),
+    groupStyles: choices ? choices.map(c => mergePartial(c.style, job.style)) :
+      placements.map((p) => groupStyles[p.sourceIndex]),
+    // Manual regions do not carry detector boxes. Keep the safety check even if
+    // the creator has pinned the text to a particular part of the frame.
+    protectedFaces: placements.map(p => visual && style.position !== 'auto'
+      ? scene.faces.filter(f => f.tMs >= p.group.startMs - 100 && f.tMs < p.group.endMs + 100).flatMap(f => f.faces)
+      : p.faces),
     bodyRegions: placements.map((p) => p.bodyRegion),
     adaptiveScale: style.position === 'auto' && job.style?.scale === undefined,
     selectiveDepth: true,
   };
   let timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
+  // Reconsider the hierarchy using the actual chest band selected by layout. Keep
+  // both passes behind the same face and safe-area checks and compare measured type.
+  if (choices && plan) {
+    const floor = Math.min(scene.video.width, scene.video.height) * 0.047;
+    const trials = timeline.groups.map((g, i) => {
+      const current = choices[i]!;
+      if (g.placement === 'body' && current.decision.fit === 'tight') {
+        const body = composeVisual(plan[placements[i]!.sourceIndex]!, g.region, scene, !!job.preset);
+        if (body.decision.fit !== 'tight') return body;
+      }
+      if (readingSize(g) >= floor) return undefined;
+      const strip = placements[i]!.compactRegion;
+      const shallow = strip && strip.h * scene.video.height < 1.3 * floor;
+      const keySize = current.style.editorial && current.style.font2 ? (shallow ? 1.16 : 1.4) : 1.12;
+      return { decision: { ...current.decision, fit: 'simplified' as const }, style: mergePartial(current.style, {
+        keyOwnLine: false, keyUppercase: false, keyDecoration: 'none',
+        animation: current.style.editorial ? current.style.animation : 'fade',
+        typeScale: { key: { size: keySize, weight: current.style.editorial ? 550 : 750 } }, depth: 'off',
+      }) };
+    });
+    if (trials.some(Boolean)) {
+      const groupStyles = trials.map((c, i) => c ? mergePartial(c.style, job.style) : layoutOpts.groupStyles[i]);
+      const trialRegions = regions.map((r, i) =>
+        trials[i]?.decision.fit === 'simplified' ? placements[i]!.compactRegion ?? r : r);
+      const trial = layoutGroups(visualGroups, trialRegions, scene, style, { ...layoutOpts, groupStyles });
+      let changed = false;
+      trials.forEach((c, i) => {
+        if (!c) return;
+        const before = readingSize(timeline.groups[i]!);
+        const after = readingSize(trial.groups[i]!);
+        const usable = c.decision.fit === 'simplified' ? after > before : after >= Math.min(floor, before) && after > 0;
+        if (usable) {
+          layoutOpts.groupStyles[i] = groupStyles[i];
+          choices[i] = c;
+          regions[i] = trialRegions[i]!;
+          changed = true;
+        }
+      });
+      if (changed) timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
+    }
+  }
   const obstacles = {
     ...(avoid.objects && scene.objects ? { objects: scene.objects } : {}),
     ...(avoid.text && scene.textRegions ? { text: scene.textRegions } : {}),
@@ -301,6 +362,16 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     timeline.mattes = ref;
   }
 
+  if (choices) {
+    timeline.groups.forEach((g, i) => { g.visual = choices[i]!.decision; });
+    if (!job.preset && !job.style?.stroke && !job.style?.shadow && !style.textBg.enabled &&
+        !style.colorOverride && !job.style?.accentOverride) {
+      const backdrop = await sampleBackdrop('ffmpeg', input, timeline, { spoken: true, fps: 4 });
+      const side = editorial && interviewLight(timeline, backdrop);
+      if (side) timeline.sideLight = side;
+      else timeline.groups = timeline.groups.map(g => adaptInk(g, backdrop));
+    }
+  }
   // The effect director picks which key words get which effect, now that the layout is final.
   if (timeline.style.fxAuto) {
     directEffects(timeline);

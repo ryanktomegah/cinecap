@@ -34,6 +34,9 @@ export interface Ctx2D {
   rect(x: number, y: number, w: number, h: number): void;
   clip(): void;
   fill(): void;
+  createLinearGradient?(x0: number, y0: number, x1: number, y1: number): {
+    addColorStop(offset: number, color: string): void;
+  };
   stroke(): void;
   clearRect(x: number, y: number, w: number, h: number): void;
   moveTo(x: number, y: number): void;
@@ -183,6 +186,20 @@ function exitFactor(g: LaidOutGroup, tMs: number): number {
 /** Draw every caption visible at tMs. Does not clear the canvas: callers own the background. */
 export function drawFrame(ctx: unknown, timeline: Timeline, tMs: number, opts: DrawOptions = {}): void {
   const c = ctx as Ctx2D;
+  const { width, height } = timeline.video;
+  if (timeline.sideLight && opts.invertPass !== 'mask' && c.createLinearGradient) {
+    const edge = timeline.sideLight === 'left' ? 0 : width;
+    const shade = c.createLinearGradient(edge, 0, width - edge, 0);
+    for (const [at, alpha] of [[0, 0.71], [0.28, 0.64], [0.43, 0.51], [0.54, 0.21], [0.62, 0.035], [0.68, 0]] as const) {
+      shade.addColorStop(at, `rgba(9,16,26,${alpha})`);
+    }
+    c.save();
+    c.fillStyle = shade;
+    c.beginPath();
+    c.rect(0, 0, width, height);
+    c.fill();
+    c.restore();
+  }
   const groups = visibleGroups(timeline, tMs, opts);
   if (groups.length === 0) return;
   const unit = Math.min(timeline.video.width, timeline.video.height) / 1080;
@@ -391,7 +408,7 @@ export function visibleGroups(
 
 /** True when drawFrame would draw nothing at tMs (lets encoders skip work). */
 export function isFrameEmpty(timeline: Timeline, tMs: number, animation?: Timeline['style']['animation']): boolean {
-  return visibleGroups(timeline, tMs, animation ? { animation } : {}).length === 0;
+  return !timeline.sideLight && visibleGroups(timeline, tMs, animation ? { animation } : {}).length === 0;
 }
 
 function drawGroup(
@@ -1085,6 +1102,7 @@ export function groupBounds(timeline: Timeline, g: LaidOutGroup): PxRect | null 
  */
 export function captionBounds(timeline: Timeline, align = 2, widthAlign = 16): PxRect | null {
   const { width: W, height: H } = timeline.video;
+  if (timeline.sideLight) return { x: 0, y: 0, w: W, h: H };
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;

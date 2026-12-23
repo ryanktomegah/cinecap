@@ -206,7 +206,9 @@ export type AnimationStyle =
   /** Soft rise + fade + tiny blur (~320 ms): calm "float" captions. */
   | 'float'
   /** Fast, confident entrance (scale 1.12→1, ~160 ms) for headline blocks. */
-  | 'slam';
+  | 'slam'
+  /** Resolve from soft focus without travelling outside the placed box. */
+  | 'focus';
 
 /** Extra treatment of key words, on top of size/weight/font. */
 export type KeyDecoration =
@@ -276,6 +278,10 @@ export interface StyleOptions {
   boxInk?: string;
   /** Line spacing as a multiple of each line's size; unset = layout's own rule. */
   lineHeight?: number;
+  /** Optical spacing for the visual director's paired sans and display faces. */
+  editorial?: 'compact' | 'display';
+  /** Rhythm of a repeating clause or a compound expression, indexed by laid-out token. */
+  phraseLines?: number[];
   /** Text behind the speaker. 'off' = never; 'auto' = big key words may tuck behind the person
    *  when the legibility guard passes; 'always' = any word may, still guarded. ['off'] */
   depth?: 'off' | 'auto' | 'always';
@@ -389,7 +395,17 @@ export interface LaidOutWord {
   index: number;
 }
 
+/** Editable evidence and intent. Final styling lives on the group and its laid-out words. */
+export interface VisualDecision {
+  sourceId: number;
+  role: 'quiet' | 'speech' | 'contrast' | 'question' | 'impact' | 'figure' | 'reflection';
+  feeling: string;
+  evidence: 'story' | 'word' | 'phrasing';
+  fit: 'tight' | 'fast' | 'rest' | 'stack' | 'inline' | 'simplified';
+}
+
 export interface LaidOutGroup {
+  visual?: VisualDecision;
   id: number;
   startMs: number;
   endMs: number;
@@ -414,6 +430,8 @@ export interface Timeline {
   style: StyleOptions;
   baseColor: string;
   accentColor: string | null;
+  /** Soft exposure falloff for a continuous, backlit side interview. */
+  sideLight?: 'left' | 'right';
   /** Spoken language of the captions ("en", "fr"). Optional. */
   language?: string;
   /** Person mattes for depth, when any word may go behind the speaker. Optional. */

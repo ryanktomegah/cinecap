@@ -256,7 +256,9 @@ function measureUnits(tokens: Token[], fonts: Fonts, style: StyleOptions, ts: Ty
     const f = tier * capNorm * widthComp * upperScale;
     const upper = style.uppercase || (rules.keyUppercase && tok.tier === 'key');
     const m = measureEm(face, tok.text);
-    const track = baseTracking(face, f, upper, isFont1);
+    const track = !style.editorial || upper ? baseTracking(face, f, upper, isFont1)
+      : face.family === 'Inter' ? -0.06 : face.family === 'Instrument Serif' ? -0.047
+      : face.family === 'Poppins' ? -0.022 : face.family === 'Playfair Display' ? -0.025 : 0;
     const glyphs = Array.from(tok.text).length;
     const outAsc = (upper ? fm.capHeight : fm.ascender) * f;
     const outDesc = (upper ? Math.max(m.inkDescent, fm.descender * 0.35) : fm.descender) * f;
@@ -841,6 +843,12 @@ function prepare(input: GroupLayoutInput): Prepared {
   const { group, region, video, style, options = {} } = input;
   registerFonts();
   const ts = resolveTypeScale(style, options);
+  if (style.editorial) {
+    ts.contrastGap = 0.025;
+    ts.lineGap = 0.045;
+    ts.leading = 0.93;
+    ts.wordSpace = style.editorial === 'compact' ? 0.76 : 0.92;
+  }
   const fonts: Fonts = {
     font1: validFamily(style.font1, 'font1'),
     font2: style.font2 ? validFamily(style.font2, 'font2') : null,
@@ -929,7 +937,13 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   if (prep.units.length === 0) {
     return { group: { ...timing, words: [], bbox: { x: rx + rw / 2, y: ry + rh / 2, w: 0, h: 0 }, region }, tuck: null };
   }
-  const chosen = chooseArrangement(prep.units, ctx, prep.ts, maxLines, keyOwnLine);
+  let chosen = chooseArrangement(prep.units, ctx, prep.ts, maxLines, keyOwnLine);
+  const starts = style.phraseLines;
+  if (starts && starts[0] === 0 && starts.length <= maxLines &&
+      starts.every((s, i) => Number.isInteger(s) && s < prep.units.length && (i === 0 || s > starts[i - 1]!))) {
+    const phrase = arrangementAt(prep.units, starts, ctx, prep.ts);
+    if (phrase.fit >= 0.76 * Math.min(1, chosen.fit)) chosen = phrase;
+  }
   const { units, arr } = readableArrangement(prep, chosen, video);
 
   // Never grow above auto; shrink to fit the region when needed.
@@ -950,7 +964,12 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
   const ink: WordInk[] = [];
   arr.lines.forEach((line, li) => {
     const lw = line.width * size;
-    let x = align === 'left' ? bx : align === 'right' ? bx + blockW - lw : bx + (blockW - lw) / 2;
+    // A three-line statement can step from setup to emphasis to resolution,
+    // without letting the final line drift beyond the measured block.
+    const step = style.editorial === 'display' && style.lineAlign === 'auto' && arr.lines.length === 3 &&
+      arr.lines[1]!.width === arr.width &&
+      units.slice(arr.lines[1]!.start, arr.lines[1]!.end).every(u => u.tok.tier === 'key');
+    let x = step ? bx + (blockW - lw) * li / 2 : align === 'left' ? bx : align === 'right' ? bx + blockW - lw : bx + (blockW - lw) / 2;
     const y = by + (arr.baselines[li]! - arr.top) * size;
     for (let i = line.start; i < line.end; i++) {
       const u = arr.vs[i]!;

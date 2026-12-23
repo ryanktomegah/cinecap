@@ -43,6 +43,7 @@ export const ANIMATION_STYLES: readonly AnimationStyle[] = [
   'highlight',
   'float',
   'slam',
+  'focus',
 ];
 
 /** Entrance duration per style and tier (ms). Key words get a slightly longer, stronger entrance. */
@@ -57,6 +58,7 @@ export const ENTER_MS: Record<AnimationStyle, Record<Tier, number>> = {
   highlight: { minor: 140, normal: 160, key: 180 },
   float: { minor: 280, normal: 320, key: 380 },
   slam: { minor: 140, normal: 160, key: 200 },
+  focus: { minor: 110, normal: 150, key: 240 },
 };
 
 /** Pop: start scale and peak overshoot (fraction of travel) per tier. normal = 0.72 → 1.06 → 1. */
@@ -106,7 +108,7 @@ const SLAM = {
 const GHOST_BLUR_EM = 0.02;
 
 /** Styles whose exit is a plain fade (the reel's calm looks); the others also shrink and drift. */
-const FADE_ONLY_EXIT: ReadonlySet<AnimationStyle> = new Set(['float', 'slam']);
+const FADE_ONLY_EXIT: ReadonlySet<AnimationStyle> = new Set(['float', 'slam', 'focus']);
 
 const EXIT_SCALE = 0.04;
 const EXIT_DRIFT_EM = 0.08;
@@ -332,6 +334,30 @@ function entrance(style: StyleOptions, word: LaidOutWord, group: LaidOutGroup, t
       s.blur = FLOAT.blurEm * em * (1 - expoOut(dt / FLOAT.focusMs[tier], 6));
       s.opacity = cubicOut(dt / FLOAT.opacityMs[tier]);
       if (tier === 'key') s.scale = lerp(FLOAT.keyScaleFrom, 1, e);
+      break;
+    }
+    case 'focus': {
+      if (style.editorial && style.upcoming !== 'ghost') {
+        // Reference fades reach full ink in about four to six frames at 30 fps.
+        // Focus can trail that fade across the next word on a held display line.
+        const remaining = Math.max(1, (group.animationEndMs ?? group.endMs) - appear);
+        const compact = style.editorial === 'compact';
+        const fade = Math.min(compact ? 135 : 205, remaining * 0.48);
+        const held = !compact && tier === 'key' && remaining > 550;
+        const cascade = compact && group.words.length >= 3 && group.words.every((w, i) => w.line === i);
+        const settle = Math.min(cascade ? 620 : held ? 490 : fade * 1.6, remaining * 0.73);
+        const motion = 1 - smoothstep(0, settle, dt);
+        s.opacity = smoothstep(0, fade, dt);
+        s.blur = (cascade ? 0.15 : held ? 0.09 : compact ? 0.022 : 0.06) * em * motion;
+        s.dy = -0.065 * em * motion;
+        break;
+      }
+      // Fast speech shortens the pull into focus. Use the unsplit word clock across cuts.
+      const d = Math.min(ENTER_MS.focus[tier], Math.max(80, word.endMs - appear));
+      const e = cubicOut(dt / d);
+      s.blur = (tier === 'key' ? 0.085 : 0.045) * em * (1 - e);
+      s.opacity = quadOut(dt / (d * 0.55));
+      if (tier === 'key') s.scale = lerp(0.94, 1, e);
       break;
     }
     case 'slam': {

@@ -1,0 +1,213 @@
+// Decide meaning once per spoken group. A cut may change the fit, never the emphasis clock.
+import type { CaptionGroup, LaidOutGroup, Region, SceneAnalysis, StyleOptions, Timeline, VisualDecision, Word } from '../core/types.js';
+import { ghostKey, type Backdrop } from '../render/contrast.js';
+import { isClockTime, isStatWord } from '../speech/director.js';
+import { MINOR_EN, MINOR_FR } from '../speech/lexicon.js';
+import { coreOf, endsSentence } from '../speech/text.js';
+import type { Feeling, Passage } from './story.js';
+
+type Intent = Pick<VisualDecision, 'role' | 'evidence'> & { feeling: Feeling };
+const soft = new Set<Feeling>(['warmth', 'sadness', 'hope', 'relief']);
+const tense = new Set<Feeling>(['urgency', 'suspense', 'awe']);
+const comparatives = new Set(['more than', 'less than', 'rather than', 'plus que', 'moins que']);
+const pairs = new Set(['over', 'versus', 'vs', 'contre']);
+const contrast = new Set(['but', 'instead', 'however', 'versus', 'yet', 'mais', 'pourtant', 'plutôt', 'contrairement']);
+const clues: Array<[Feeling, RegExp]> = [
+  ['sadness', /^(grief|died|death|heartbroken|lonely|pain|tears|deuil|mort|douleur|seul|larmes)$/],
+  ['urgency', /^(danger|urgent|risk|crisis|warning|stop|risque|crise|urgence|attention)$/],
+  ['warmth', /^(love|kindness|family|grateful|thank|heart|amour|merci|famille|cœur|aime)$/],
+  ['hope', /^(hope|dream|freedom|strength|courage|espoir|rêve|liberté|force)$/],
+];
+
+function readLine(g: CaptionGroup, language: string, prior?: Word, beat?: Passage): Intent {
+  const words = g.words.map((w) => coreOf(w.text));
+  const bilingual = /^(en|fr)\b/i.test(language);
+  // Read across a page break only inside an uninterrupted phrase.
+  const prefix = prior && g.words[0] && g.words[0].startMs - prior.endMs <= 500 && !endsSentence(prior.text)
+    ? coreOf(prior.text) : '';
+  const paired = words.length === 3 && pairs.has(words[1]!);
+  const turn = bilingual && (paired || words.some((s, i) => contrast.has(s) ||
+    comparatives.has((words[i - 1] ?? prefix) + ' ' + s)));
+  const question = g.treatment === 'question' || g.words.some((w) => w.text.includes('?'));
+  const context = [prefix, ...words];
+  const clue = bilingual ? clues.find(([, re]) => words.some((s, i) =>
+    re.test(s) && !context.slice(Math.max(0, i - 2), i + 1).some((x) => /^(not|never|no|pas|sans|jamais)$|n't$/.test(x)))) : undefined;
+  const feeling = beat && (beat.quiet || beat.feeling !== 'neutral') ? beat.feeling : clue?.[0] ?? (question ? 'curiosity' : 'neutral');
+  const evidence = beat && (beat.quiet || beat.feeling !== 'neutral' || beat.focusMs !== undefined) ? 'story' : clue ? 'word' : 'phrasing';
+  if (beat?.quiet || g.words.some(w => /\*[^*]+\*/.test(w.text)) || g.treatment === 'aside' || feeling === 'sadness') return { role: 'quiet', feeling, evidence };
+  if (g.treatment === 'stat' || g.words.some((w, i) => /\d/.test(w.text) && !isClockTime(g.words, i))) {
+    return { role: 'figure', feeling, evidence };
+  }
+  if (question) return { role: 'question', feeling, evidence };
+  if (turn) return { role: 'contrast', feeling, evidence };
+  const landmark = g.words.some((w) => w.startMs === beat?.focusMs);
+  if (soft.has(feeling) && (landmark || clue || g.treatment === 'punch')) return { role: 'reflection', feeling, evidence };
+  if (landmark || g.treatment === 'punch' || (tense.has(feeling) && (clue || g.words.some(w => w.text.includes('!'))))) {
+    return { role: 'impact', feeling, evidence };
+  }
+  return { role: 'speech', feeling, evidence };
+}
+
+// A repeated determiner belongs with its noun, even when the acoustic stress
+// detector marks the determiner as the strongest beat.
+function bilingualConnector(w: Word, language: string) {
+  return /^(en|fr)\b/i.test(language) && /^(every|each|that|which|this|chaque|cette|ces)$/.test(coreOf(w.text));
+}
+
+export function planVisual(groups: CaptionGroup[], language: string, story: Passage[]) {
+  const minor = /^fr\b/i.test(language) ? MINOR_FR : /^en\b/i.test(language) ? MINOR_EN : undefined;
+  let lastDisplay = -Infinity;
+  return groups.map((g, i) => {
+    const passage = story.find(b => b.quiet && b.startMs < g.endMs && b.endMs > g.startMs &&
+      g.words.some(w => w.startMs >= b.startMs && w.startMs < b.endMs)) ??
+      story.find(b => g.words.some(w => w.startMs === b.focusMs)) ??
+      story.find(b => b.startMs <= (g.startMs + g.endMs) / 2 && b.endMs > (g.startMs + g.endMs) / 2);
+    const prior = groups[i - 1]?.words.at(-1);
+    const intent = readLine(g, language, prior, passage);
+    const pause = prior ? (g.words[0]?.startMs ?? g.startMs) - prior.endMs : 0;
+    if (intent.role === 'speech' && soft.has(intent.feeling) &&
+        (i === groups.length - 1 || (pause > 450 && prior && endsSentence(prior.text)))) intent.role = 'reflection';
+    // Give a major change room to register. Figures still retain their numeric emphasis.
+    const display = ['impact', 'contrast', 'figure', 'reflection'].includes(intent.role);
+    const restrained = display && g.startMs - lastDisplay < 2600 && !g.words.some(w => w.startMs === passage?.focusMs);
+    if (display && !restrained) lastDisplay = g.startMs;
+    const focus = intent.role === 'figure' ? g.words.find((w, k) => /\d/.test(w.text) && !isClockTime(g.words, k)) ??
+      g.words.find((w, k) => isStatWord(w.text) && !isClockTime(g.words, k))
+      : g.words.find(w => w.startMs === passage?.focusMs);
+    const paired = intent.role === 'contrast' && g.words.length === 3 &&
+      pairs.has(coreOf(g.words[1]!.text)) &&
+      [g.words[0]!, g.words[2]!].every(w => !minor?.has(coreOf(w.text)));
+    const echo = intent.role !== 'quiet' && !!minor && g.words.length === 4 && coreOf(g.words[0]!.text) === coreOf(g.words[2]!.text)
+      && bilingualConnector(g.words[0]!, language) && !minor.has(coreOf(g.words[1]!.text)) &&
+      !minor.has(coreOf(g.words[3]!.text));
+    // A prominent term after a pause can span two words before a linking verb.
+    const pivot = focus && minor ? g.words.indexOf(focus) : -1;
+    const term = intent.role !== 'quiet' && !!minor && pivot > 0 && g.words[pivot]!.startMs - g.words[pivot - 1]!.endMs >= 350 &&
+      /^(is|was|are|were|est|sont)$/.test(coreOf(g.words[pivot + 2]?.text ?? '')) &&
+      !minor.has(coreOf(g.words[pivot + 1]!.text));
+    const phraseLines = echo ? [0, 2] : term ? [0, pivot, pivot + 2] : undefined;
+    const words = g.words.map((w, j) => {
+      if (echo || term) {
+        const accented = echo ? j % 2 === 1 : j === pivot || j === pivot + 1;
+        return { ...w, tier: accented ? 'key' as const : 'normal' as const };
+      }
+      if (paired) return { ...w, tier: j === 1 ? 'minor' as const : 'key' as const };
+      if (focus && intent.role !== 'quiet') {
+        return { ...w, tier: w === focus ? 'key' as const : w.tier === 'key' ? 'normal' as const : w.tier };
+      }
+      if (w.tier === 'key' && (minor?.has(coreOf(w.text)) || bilingualConnector(w, language))) return { ...w, tier: 'normal' as const };
+      return w;
+    });
+    return { group: { ...g, words }, intent, restrained, phraseLines };
+  });
+}
+
+type Plan = ReturnType<typeof planVisual>[number];
+
+export function composeVisual(plan: Plan, region: Region, scene: SceneAnalysis, explicitPreset: boolean) {
+  const { group, intent, restrained } = plan;
+  const { role, feeling } = intent;
+  const { width, height } = scene.video;
+  const seconds = (group.endMs - group.startMs) / 1000;
+  const key = group.words.find(w => w.tier === 'key');
+  const room = region.h * height / Math.min(width, height);
+  const crowded = room < 0.29 || region.w * width < 0.5 * Math.min(width, height);
+  const rapid = seconds < 0.85 || group.words.length > seconds * 4.6;
+  const cramped = crowded || rapid;
+  const expressive = !cramped && !restrained && role !== 'speech' && role !== 'quiet' && !!key;
+  const strong = expressive && ['contrast', 'impact', 'figure'].includes(role);
+  const gentle = role === 'reflection' || role === 'question' || soft.has(feeling);
+  const paired = role === 'contrast' && group.words.filter(w => w.tier === 'key').length === 2;
+  const canStack = expressive && group.words.length <= 6 && key.text.length <= 12 && room >= 0.31;
+  const size = role === 'quiet' ? 1.08 : cramped ? 1.24 : !expressive ? 1.38
+    : paired ? 1.68 : role === 'figure' ? 2.4 : strong ? 2.04 : 1.78;
+  const style: Partial<StyleOptions> = {
+    keyUppercase: strong && role === 'impact' && key.text.length <= 8,
+    keyOwnLine: canStack,
+    keyDecoration: strong && !paired && role === 'contrast' && group.endMs - key.startMs > 520 ? 'underline' : 'none',
+    lineAlign: 'auto',
+    typeScale: {
+      minor: { size: 0.95, weight: 500 }, normal: { size: 1, weight: 600 },
+      key: { size, weight: strong ? 900 : role === 'quiet' ? 600 : 750 },
+    },
+    animation: role === 'quiet' || cramped ? 'fade' : strong && !paired && tense.has(feeling) ? 'slam'
+      : expressive && feeling === 'playfulness' ? 'pop' : gentle || expressive ? 'focus' : 'fade',
+    accentKeyWords: expressive && role !== 'question',
+    upcoming: 'hidden',
+  };
+  if (!explicitPreset) {
+    const compact = height > width;
+    const figure = role === 'figure' || !!key && /^(?:[A-Z]{2,5}|.*\d.*)[,.!?]?$/.test(key.text);
+    const terminal = key && key === group.words.at(-1);
+    const display = !cramped && !restrained && role !== 'quiet' && !!key &&
+      (expressive || (terminal && !compact && group.words.length > 2));
+    const isolate = display && terminal && !paired && !plan.phraseLines && group.words.length <= 6 && room >= 0.31;
+    const italic = !!key && !figure && role !== 'quiet' && (display || !!plan.phraseLines || (compact && (gentle || cramped || terminal)));
+    const weight = compact ? 550 : 700;
+    style.editorial = compact ? 'compact' : 'display';
+    style.font1 = compact ? 'Inter' : 'Poppins';
+    style.font2 = italic ? (compact ? 'Instrument Serif' : 'Playfair Display') : null;
+    style.keyItalic = italic;
+    style.keyUppercase = false;
+    style.keyOwnLine = isolate;
+    style.keyDecoration = 'none';
+    style.depth = 'off';
+    if (plan.phraseLines && !cramped) style.phraseLines = plan.phraseLines;
+    style.baseSize = compact ? 0.085 : 0.03;
+    style.typeScale = {
+      minor: { size: 1, weight }, normal: { size: 1, weight },
+      key: { size: isolate ? (figure ? 2.55 : compact ? 2.45 : strong ? 2.1 : 1.92)
+        : role === 'quiet' ? 1 : plan.phraseLines ? 1.47
+        : italic ? (cramped ? 1.48 : 1.72) : figure ? size : 1,
+        weight: italic ? 550 : weight },
+    };
+    style.animation = 'focus';
+    style.accentKeyWords = italic && expressive && !compact && !paired;
+    style.accentOverride = '#FFE1A5';
+    style.colorOverride = null;
+    style.shadow = { enabled: true, color: '#120F19', blur: 20, opacity: 0.32 };
+    style.stroke = { enabled: false, color: '#000000', width: 0 };
+  }
+  const decision: VisualDecision = { ...intent, fit: crowded ? 'tight' : rapid ? 'fast' : restrained ? 'rest'
+    : style.keyOwnLine ? 'stack' : 'inline', sourceId: group.id };
+  return { style, decision };
+}
+
+/** Keep the composed version unless actual measured type needs a simpler arrangement. */
+export function readingSize(group: LaidOutGroup): number {
+  return group.words.length ? Math.min(...group.words.map(w => w.fontSizePx)) : 0;
+}
+
+// A side interview needs a steady left edge, independent of the length of a
+// line. Inset only within the detector's box. Leave portrait placement intact.
+export function editorialRegion(r: Region, scene: SceneAnalysis): Region {
+  if (scene.video.width <= scene.video.height || r.w < 0.32 || r.h < 0.36) return r;
+  const left = r.x + r.w <= 0.58;
+  if (!left && r.x < 0.42) return r;
+  return { ...r, x: r.x + 0.018, w: r.w - 0.046, align: 'left' };
+}
+
+// A continuous falloff avoids a flash at each caption change. Only use it on
+// a sustained side composition with bright detail underneath the lettering.
+export function interviewLight(t: Timeline, backdrop: Backdrop): Timeline['sideLight'] {
+  const groups = t.groups.filter(g => g.words.length);
+  if (t.video.width <= t.video.height || groups.length < 3 ||
+      groups.reduce((ms, g) => ms + g.endMs - g.startMs, 0) < t.video.durationMs * 0.75) return;
+  const lit = groups.filter(g => g.words.some(w => (backdrop[ghostKey(g, w)]?.ring ?? 0) > 0.42));
+  if (lit.length < groups.length * 0.55) return;
+  if (groups.every(g => g.region.x + g.region.w <= 0.55)) return 'left';
+  if (groups.every(g => g.region.x >= 0.45)) return 'right';
+}
+
+/** Pick a single ink treatment for a whole phrase. Never outline individual letters. */
+export function adaptInk(g: LaidOutGroup, backdrop: Backdrop): LaidOutGroup {
+  const samples = g.words.map(w => backdrop[ghostKey(g, w)]);
+  if (!samples.some(b => b && b.ring > 0.32)) return g;
+  if (samples.every(b => b && b.fill > 0.32 && b.ring < b.fill + 0.24)) {
+    return { ...g, words: g.words.map(w => ({...w, color: '#211D21'})),
+      style: { ...g.style, shadow: { enabled: false, color: '#000000', blur: 0, opacity: 0 } } };
+  }
+  return { ...g, style: { ...g.style,
+    shadow: { enabled: true, color: '#120F19', blur: 24, opacity: 0.56 },
+  } };
+}
