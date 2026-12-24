@@ -53,23 +53,26 @@ const UNSTAMPED = 2 ** 62;
  */
 export function frameReader(sampleRate: number) {
   const frames: AudioFrame[] = [];
-  const tick: number[] = []; // seconds in one tick of each stream's time base
+  const tick: Array<[number, number]> = []; // one tick of each stream's time base, as a fraction of a second
   const first: Array<number | null> = [];
   let follows = 0;
   let rest = '';
   const line = (text: string) => {
     const tb = /^#tb (\d+): (\d+)\/(\d+)/.exec(text);
-    if (tb) tick[Number(tb[1])] = Number(tb[2]) / Number(tb[3]);
+    if (tb) tick[Number(tb[1])] = [Number(tb[2]), Number(tb[3])];
     if (!text || text.startsWith('#')) return;
     const field = text.split(',');
     const [stream, pts, length] = [Number(field[0]), Number(field[2]), Number(field[3])];
     if (!Number.isInteger(stream) || !Number.isFinite(pts) || !Number.isFinite(length)) return;
-    const seconds = tick[stream] ?? 1;
+    const [num, den] = tick[stream] ?? [1, 1];
     const stamped = Math.abs(pts) < UNSTAMPED;
-    if (stamped && (first[stream] == null || pts * seconds < first[stream]!)) first[stream] = pts * seconds;
+    if (stamped && (first[stream] == null || (pts * num) / den < first[stream]!)) first[stream] = (pts * num) / den;
     if (stream !== 0) return;
-    const at = stamped ? pts * seconds * sampleRate : follows;
-    const samples = length * seconds * sampleRate;
+    // Multiplied before it is divided: 576 ticks of 1/16000 at 16 kHz are 576 samples, not
+    // 576.0000000000001, and a track's frames add up to its samples.
+    const count = (ticks: number) => (ticks * num * sampleRate) / den;
+    const at = stamped ? count(pts) : follows;
+    const samples = count(length);
     frames.push({ at, samples });
     follows = at + samples;
   };
@@ -128,10 +131,12 @@ export interface SoundClock {
   /** Each as the count of the track's own samples it goes in before, and its length. */
   silences: Silence[];
   /**
-   * Some of the track's timestamps were not believed, by a tenth of a second or more (a skip
-   * taken back, a step backwards, damage). Where they point cannot be trusted either: a seek by
-   * them may land anywhere, so such a track is read from its first sample and cut by the count
-   * of its samples.
+   * Some of the track's timestamps were not believed, by a tenth of a second or more at one
+   * frame (a skip taken back, a frame stamped that far before the one it follows, damage).
+   * Where they point cannot be trusted either: a seek by them may land anywhere, so such a
+   * track is read from its first sample and cut by the count of its samples. Timestamps that
+   * fall behind the samples a little at a time (frames stamped shorter than they are) are not
+   * counted here: such a track is mixed as it always was.
    */
   unsteady: boolean;
 }
@@ -140,14 +145,18 @@ export interface SoundClock {
  * The silences that put a track in step with the picture. Without `soundAfterS` the listing's
  * own first timestamp says where the track starts.
  *
- * A skip is believed for as long as the timestamps stay ahead. One that the following frames
- * take back by a tenth of a second or more (half the skip, for a short one at the start) counts
- * only for what is left, and for nothing when that is under a tenth of a second. A skip with
- * under a tenth of a second of track after it has nothing to be believed by.
+ * A skip is believed for as long as the timestamps stay ahead, and they are watched for as long
+ * as the skip itself and a second more. One that the frames in that stretch take back by a tenth
+ * of a second or more (half the skip, for a short one at the start) counts only for what is
+ * left, and for nothing when that is under a tenth of a second. One taken back later than that
+ * stands. A skip with under a tenth of a second of track after it has nothing to be believed by.
+ * A hole takes in whatever the timestamps had drifted ahead by before it: what follows it lands
+ * on its own timestamp.
  *
- * A silence that would run past the end of the picture is not put in, and nothing after it is
- * looked at: one flipped bit can ask for an hour of it, and whatever follows has no picture to
- * be in step with. The silences before it stand.
+ * A silence that would run more than a second past the end of the picture is not put in, and
+ * nothing after it is looked at: one flipped bit can ask for an hour of it, and whatever
+ * follows has no picture to be in step with. The silences before it stand. That needs the
+ * picture's length: without it only the limits of three hours and 2000 holes are left.
  */
 export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Picture = {}): SoundClock {
   const n = frames.length;
@@ -167,6 +176,9 @@ export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Pictu
   const silences: Silence[] = [];
   let added = 0;
   let unsteady = false;
+  // Timestamps built to be watched to the end of the track at every frame would take minutes:
+  // past this many looks they are not followed at all.
+  let looks = 64 * n + 100000;
   for (let i = 0; i < n; i++) {
     const step = i === 0 ? Infinity : frames[i]!.at - (frames[i - 1]!.at + frames[i - 1]!.samples);
     if (step <= -hole) unsteady = true;
@@ -174,7 +186,8 @@ export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Pictu
     if (step < hole || lead <= slack) continue;
     // The least the frames after it are ahead by, over the skip's own length and a little more.
     let least = lead;
-    for (let j = i + 1; j < n && starts[j]! < starts[i]! + lead + stays && least > slack; j++) least = Math.min(least, ahead[j]! - added);
+    for (let j = i + 1; j < n && starts[j]! < starts[i]! + lead + stays && least > slack; j++, looks--) least = Math.min(least, ahead[j]! - added);
+    if (looks < 0) return { silences: [], unsteady: true };
     const endsTheTrack = i > 0 && read - starts[i]! < hole;
     const kept = endsTheTrack ? 0 : least > lead - Math.min(hole, lead / 2) ? lead : least >= hole ? least : 0;
     if (lead - kept >= hole) unsteady = true;
@@ -205,15 +218,17 @@ export function withSilences(pcm: Int16Array, silences: Silence[]): Int16Array {
 
 /**
  * Where a video's sound starts against its picture, and how long the picture runs. Both tracks
- * are read together, as a burn reads them: MPEG-TS, MPEG-PS and Ogg count their time from the
- * earliest track in use, so the sound read alone says nothing of its place there. The read stops
- * at the first frames of each. Whatever cannot be told is null.
+ * are read in one run, as a burn reads them: MPEG-TS, MPEG-PS and Ogg count their time from the
+ * earliest track in use, so the sound read alone says nothing of its place there. The picture's
+ * start is the first frame a decoder shows, as in a burn: a clip cut out without re-encoding
+ * keeps the packets back to the keyframe before the cut, stamped before it and never shown. The
+ * read runs to the first frame of each, however far into the file the sound starts. Whatever
+ * cannot be told is null; the picture's length needs ffprobe.
  */
 export async function pictureOf(video: string, tools: { ffmpeg?: string; ffprobe?: string } = {}): Promise<Picture> {
   const ffmpeg = tools.ffmpeg ?? 'ffmpeg';
-  // The picture's packets are copied, not decoded; 48 of them hold its first frame in any order.
   const starts = listed(ffmpeg, ['-nostdin', '-v', 'error', '-i', video, ...HEARD, '-frames:a', '1', '-f', 'framecrc', 'pipe:1',
-    '-map', '0:v:0', '-c', 'copy', '-frames:v', '48', '-f', 'framecrc', 'pipe:3'], true)
+    '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=2:2', '-fps_mode', 'passthrough', '-enc_time_base', 'demux', '-f', 'framecrc', 'pipe:3'], true)
     .then(([heard, shown]) => {
       const [sound, picture] = [heard.first(0), shown.first(0)];
       return sound === null || picture === null ? null : sound - picture;
@@ -227,12 +242,16 @@ export async function pictureOf(video: string, tools: { ffmpeg?: string; ffprobe
       // keeps it in a tag when the muxer wrote one; a file that says it nowhere (NUT) gives the
       // file's length, and the check against damage is then only as good as that.
       const tag = Object.entries(j.streams?.[0]?.tags ?? {}).find(([k]) => /^duration/i.test(k))?.[1];
-      const clock = /^(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(tag ?? '');
-      const tagged = clock ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]) : NaN;
-      const s = [Number(j.streams?.[0]?.duration), tagged, Number(j.format?.duration)].find((x) => Number.isFinite(x) && x > 0);
+      const s = [Number(j.streams?.[0]?.duration), clockTime(tag), Number(j.format?.duration)].find((x) => Number.isFinite(x) && x > 0);
       return s ?? null;
     }, () => null);
   return { soundAfterS: await starts, lengthS: await length };
+}
+
+/** "01:10:00.500000000", as Matroska tags a track's length, in seconds; NaN for anything else. */
+export function clockTime(text: string | undefined): number {
+  const t = /^(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(text?.trim() ?? '');
+  return t ? Number(t[1]) * 3600 + Number(t[2]) * 60 + Number(t[3]) : NaN;
 }
 
 const clocks = new Map<string, Promise<SoundClock>>();
@@ -261,8 +280,10 @@ export async function soundClock(video: string, o: { frames?: AudioFrame[]; ffmp
 /**
  * ffmpeg audio filters that put those silences into a track read from its first sample, at
  * `rate`. A silence goes in at the frame that starts where it belongs: holes sit between a
- * track's frames. The filters go by the count of samples alone, so the track must come whole,
- * from its first sample: not after a seek.
+ * track's frames. A frame that starts up to 5 ms sooner counts as that one (the listing and the
+ * mix count at different rates), so with frames shorter than that the silence can go in that
+ * much early. The filters go by the count of samples alone, so the track must come whole, from
+ * its first sample: not after a seek.
  *
  * With `window` (seconds from the picture's first frame) that stretch comes out, starting at
  * zero, as far as the track has audio in it: silence the stretch would end with is left off, and
@@ -270,14 +291,20 @@ export async function soundClock(video: string, o: { frames?: AudioFrame[]; ffmp
  *
  * Holes: timestamps that count the track's samples and step over each hole, then the gaps
  * filled. The resampler that fills them holds a whole gap in memory (about 1 MB a second), so
- * only gaps inside the window are made. The silence before the track is the one that can be
- * long (a track that starts minutes in), and it is delayed in instead, which holds nothing.
+ * only gaps inside the window are made: a clip with a ten-minute hole in it costs 500 MB. The
+ * silence before the track is the one that can be long (a track that starts minutes in), and
+ * it is delayed in instead, which holds nothing.
  */
 export function placed(silences: Silence[], rate: number, window?: { fromS: number; toS: number }): string {
   const count = (samples: number) => Math.round((samples * rate) / HEARD_HZ);
   const edge = Math.round(EDGE_S * rate);
   const lead = silences[0]?.before === 0 ? count(silences[0].samples) : 0;
-  const steps = silences.slice(lead ? 1 : 0).map((s) => `+gte(N,${count(s.before) - edge})*${count(s.samples)}`).join('');
+  // ffmpeg reads a sum of a hundred terms in a row as a hundred sums one inside the other, and
+  // gives up at the 99th: bracketed in halves it is never more than a dozen deep.
+  const sum = (terms: string[]): string => terms.length <= 2 ? terms.join('+')
+    : `(${sum(terms.slice(0, terms.length >> 1))})+(${sum(terms.slice(terms.length >> 1))})`;
+  const holes = silences.slice(lead ? 1 : 0).map((s) => `gte(N,${count(s.before) - edge})*${count(s.samples)}`);
+  const steps = holes.length ? `+${holes.length > 2 ? `(${sum(holes)})` : sum(holes)}` : '';
   // Until the delay at the end, time counts from the track's first sample: the lead is left out.
   const [from, to] = window ? [Math.round(window.fromS * rate) - lead, Math.round(window.toS * rate) - lead] : [0, null];
   const cut = to === null ? '' : `,atrim=${from > 0 ? `start_pts=${from}:` : ''}end_pts=${Math.max(0, to)}${from > 0 ? `,asetpts=PTS-${from}` : ''}`;

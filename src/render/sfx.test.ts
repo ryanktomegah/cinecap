@@ -5,7 +5,7 @@ import { placed, soundClock } from '../core/audio.js';
 import type { SoundClock } from '../core/audio.js';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { MIN_GAP_MS, bundledSfxDir, measureSource, personalSfxDir, prepareSound, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays, useSfxDir } from './sfx.js';
+import { MIN_GAP_MS, bundledSfxDir, measureSource, personalSfxDir, prepareSound, recipeFor, seriesInStep, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays, useSfxDir } from './sfx.js';
 import type { SfxCue } from './sfx.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -284,6 +284,41 @@ describe('key-word sounds', () => {
   });
 });
 
+describe('the loudness of a voice over time, put in step with the picture', () => {
+  // One value per tenth of a second of the track; silences are counted at 16 kHz.
+  const series = Array.from({ length: 50 }, (_, i) => -20 - i / 100);
+  const SILENT = -120.7;
+
+  it('leaves the series of a voice that needs no silence as it is', () => {
+    expect(seriesInStep(series, [])).toBe(series);
+  });
+
+  it('puts each value where the picture has it, with silence in between', () => {
+    // 0.3 s before the track, and half a second left out one second in.
+    const out = seriesInStep(series, [{ before: 0, samples: 4800 }, { before: 16000, samples: 8000 }]);
+    expect(out).toHaveLength(58);
+    expect(out.slice(0, 3)).toEqual([SILENT, SILENT, SILENT]);
+    expect(out.slice(3, 13)).toEqual(series.slice(0, 10));
+    expect(out.slice(13, 18)).toEqual([SILENT, SILENT, SILENT, SILENT, SILENT]);
+    expect(out.slice(18)).toEqual(series.slice(10));
+  });
+
+  it('does not lose its place over many short holes', () => {
+    // A hundred holes of 0.12 s, one every 0.3 s of track: twelve seconds in all. Rounded one by
+    // one to a tenth each they would come to ten, and every later word's level be read 2 s early.
+    const long = Array.from({ length: 400 }, (_, i) => -20 - i / 1000);
+    const out = seriesInStep(long, Array.from({ length: 100 }, (_, k) => ({ before: (k + 1) * 4800, samples: 1920 })));
+    expect(out.at(-1)).toBe(long.at(-1));
+    expect(out).toHaveLength(400 + 120);
+    expect(out[3 + 1]).toBe(long[3]); // after the first hole: 0.12 s later is one value later
+    expect(out[300 + 120]).toBe(long[300]); // after the last of them: twelve seconds later
+  });
+
+  it('takes a silence of a few milliseconds for none', () => {
+    expect(seriesInStep(series, [{ before: 0, samples: 480 }])).toEqual(series);
+  });
+});
+
 describe('the voice of a mix, as ffmpeg is asked for it', () => {
   const FORMAT = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
   // Padded past the cut; padding that came without a timestamp is stamped.
@@ -501,6 +536,16 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
       expect(level(x, 3.2, 4.8), `run ${run}: the tone plays on after the voice has ended`).toBeGreaterThan(LOUD);
     }
   }, 30000);
+
+  it('mixes a voice with more than a hundred holes in it', () => {
+    // ffmpeg gave up on the 99th hole of a sum written in a row, and no mix could be made.
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }];
+    const silences = Array.from({ length: 150 }, (_, j) => ({ before: 160 * (j + 1), samples: 160 }));
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0', clock: { silences, unsteady: false, source: said } })!;
+    const x = mixed(m, ['-i', said]);
+    expect(x.length).toBe(96000);
+    expect(level(x, 0.02, 0.08), 'the voice is in the mix').toBeGreaterThan(LOUD); // measured 0.28
+  }, STUCK_MS);
 
   it('treats a voice track with no sound in it as no voice at all', () => {
     // An audio track that holds no frame, or a preview that starts after the audio has ended.

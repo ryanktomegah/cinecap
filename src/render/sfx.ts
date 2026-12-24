@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { placed, soundClock, type Silence, type SoundClock } from '../core/audio.js';
+import { HEARD_HZ, placed, soundClock, type Silence, type SoundClock } from '../core/audio.js';
 import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
 import { arrangeSound, soundGroups, type SourceLevels } from './sound-director.js';
@@ -349,21 +349,43 @@ export interface SoundInfo {
 const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
 const TARGET_LUFS = -16;
 
+/** What the meter gives for a stretch with nothing in it. */
+const SILENT_LUFS = -120.7;
+
+/**
+ * A loudness series, one value per tenth of a second of the track, with those silences in it:
+ * each value where the picture's clock has it, silence in between. Done here and not in ffmpeg:
+ * the level of the whole track must not move with the silences, and a long one costs nothing.
+ */
+export function seriesInStep(series: number[], silences: Silence[]): number[] {
+  if (silences.length === 0) return series;
+  const tenths = (samples: number) => (samples / HEARD_HZ) * 10;
+  const out: number[] = [];
+  let next = 0; // the first silence not yet passed
+  let added = 0;
+  for (let i = 0; i < series.length; i++) {
+    while (next < silences.length && tenths(silences[next]!.before) <= i) added += tenths(silences[next++]!.samples);
+    const at = Math.round(i + added);
+    while (out.length < at) out.push(SILENT_LUFS);
+    out[at] = series[i]!;
+  }
+  return out;
+}
+
 /** One static adjustment preserves phrasing. Meter the same stereo downmix as the encoder.
- * This is the full source track, including any music already in it. `silences` put the track in
- * step with the picture first: a word's loudness is looked up by its time. */
+ * This is the full source track, including any music already in it. `silences` put the series
+ * in step with the picture: a word's loudness is looked up by its time. */
 export async function measureSource(ffmpeg: string, path: string, silences: Silence[] = []): Promise<SourceLevels> {
   // Analyze the whole track so a --from preview makes the same choices as a full render.
   const args = ['-hide_banner', '-nostats', '-i', path, '-map', '0:a:0', '-af',
-    STEREO + (silences.length ? ',' + placed(silences, 48000) : '') +
-    ',ebur128=metadata=1:framelog=verbose,ametadata=mode=print:key=lavfi.r128.M:file=-', '-f', 'null', '-'];
+    STEREO + ',ebur128=metadata=1:framelog=verbose,ametadata=mode=print:key=lavfi.r128.M:file=-', '-f', 'null', '-'];
   const { log, frames } = await new Promise<{ log: string; frames: string }>((resolve, reject) =>
     execFile(ffmpeg, args, { maxBuffer: 64 << 20 }, (err, frames, log) => err ? reject(err) : resolve({ log, frames })));
   const level = Number(/Integrated loudness:\s*I:\s*([-\d.]+) LUFS/.exec(log)?.[1]);
   const momentary = Array.from(frames.matchAll(/lavfi.r128.M=([-\d.]+)/g), (m) => Number(m[1]));
   // Silence, sub-400 ms clips and very low room tone are not useful references.
   const voiceDb = Number.isFinite(level) && level > -50 ? Math.max(-12, Math.min(24, TARGET_LUFS - level)) : 0;
-  return { voiceDb, momentary };
+  return { voiceDb, momentary: seriesInStep(momentary, silences) };
 }
 
 /** Shared by burn, overlay and audio auditions. Only decode the recipes selected for this edit. */

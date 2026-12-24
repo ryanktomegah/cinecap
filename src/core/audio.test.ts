@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  HEARD, HEARD_HZ, clockOf, frameReader, parseFrames, pictureOf, placed, soundClock, withSilences,
+  HEARD, HEARD_HZ, clockOf, clockTime, frameReader, parseFrames, pictureOf, placed, soundClock, withSilences,
   type AudioFrame, type Silence,
 } from './audio.js';
 
@@ -183,7 +183,53 @@ describe('the rule that puts a track in step with the picture, on frames', () =>
   });
 });
 
+describe('the rule that puts a track in step with the picture, at its edges', () => {
+  const HZ = 16000;
+  const frames = (count: number, at: (i: number, following: number) => number): AudioFrame[] =>
+    Array.from({ length: count }, (_, i) => ({ at: at(i, i * 320), samples: 320 }));
+
+  it('counts a skip for what is left once a tenth of a second of it is taken back', () => {
+    // 1.5 s skipped 2 s in, and the frames after it stamped a tenth of a second less: 1.4 s is left.
+    expect(clockOf(frames(300, (i, t) => t + (i === 100 ? 24000 : i > 100 ? 22400 : 0)), HZ)).toEqual(unsteady([{ before: 32000, samples: 22400 }]));
+    expect(clockOf(frames(300, (i, t) => t + (i === 100 ? 24000 : i > 100 ? 22401 : 0)), HZ), 'one sample less taken back').toEqual(steady([{ before: 32000, samples: 24000 }]));
+  });
+
+  it('believes a late start however short the track', () => {
+    // Four frames, 0.08 s of track: a skip inside a track needs a tenth of a second after it, a start does not.
+    expect(clockOf(frames(4, (_, t) => t + 4800), HZ)).toEqual(steady([{ before: 0, samples: 4800 }]));
+  });
+
+  it('stops following timestamps built to be watched to the end of the track at every frame', () => {
+    // Each frame an hour further ahead than the last, all of it taken back by the last frame:
+    // every skip is watched to the end, 60,000 times over. Measured 20 ms with the looks counted
+    // and 3.5 s without; a file of an hour would take minutes.
+    const n = 60000;
+    const climbing = frames(n, (i, t) => i === n - 1 ? t : t + i * 3600 * HZ);
+    const from = performance.now();
+    expect(clockOf(climbing, HZ)).toEqual(unsteady());
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
+
+  it('reads the length Matroska tags a track with', () => {
+    expect(clockTime('00:00:04.000000000')).toBe(4);
+    expect(clockTime('01:10:00.500000000')).toBe(4200.5);
+    expect(clockTime(' 00:01:02.25 ')).toBe(62.25);
+    for (const junk of [undefined, '', 'N/A', '4.0', '00:04']) expect(clockTime(junk), String(junk)).toBeNaN();
+  });
+});
+
 describe('ffmpeg\'s frame listing, read', () => {
+  it('counts frames in whole samples', () => {
+    // 576 ticks of 1/16000 s are 576 samples at 16 kHz. Counted as seconds first they came to
+    // 576.0000000000001, and the frames of an MP3 track at 16 kHz never added up to its samples.
+    const listing = ['#tb 0: 1/16000', ...Array.from({ length: 114 }, (_, i) => `0, ${i * 576}, ${i * 576}, 576, 1152, 0x00000000`)].join('\n');
+    const read = parseFrames(listing, 16000);
+    expect(read).toHaveLength(114);
+    expect(read.every((f) => Number.isInteger(f.samples) && Number.isInteger(f.at))).toBe(true);
+    expect(read.reduce((n, f) => n + f.samples, 0)).toBe(114 * 576);
+    expect(parseFrames('#tb 0: 1/1000\n0, 46, 46, 23, 0, 0x00000000', 48000), 'at another rate than the listing\'s').toEqual([{ at: 2208, samples: 1104 }]);
+  });
+
   /** framecrc writes this for a frame without a timestamp. */
   const NONE = '-9223372036854775808';
   // Stream, dts, pts, duration, size, checksum. The picture's packets come in decoding order.
@@ -398,6 +444,16 @@ describe.skipIf(!hasFfmpeg)('the filters that put a track in step, run for real'
     expect(same(out.subarray(4800), plain.subarray(0, 24000))).toBe(true);
   }, STUCK_MS);
 
+  it('takes as many holes as the rule allows', () => {
+    // Written as one sum in a row, ffmpeg gave up at the 99th hole and no mix could be made.
+    for (const count of [98, 99, 300, 2000]) {
+      const holes = Array.from({ length: count }, (_, j) => ({ before: 1024 + Math.floor((j * 44000) / count), samples: 160 }));
+      const out = through(placed(holes, 48000));
+      expect(out.length, `${count} holes of 10 ms`).toBe(144000 + count * 480);
+      expect(same(out.subarray(0, 2048), plain.subarray(0, 2048)), `${count} holes: the track before the first of them`).toBe(true);
+    }
+  }, STUCK_MS * 2);
+
   it('gives no audio, and no error, for a window after the track has ended', () => {
     expect(through(placed([LEAD, HOLE], 48000, { fromS: 5, toS: 6 })).length).toBe(0);
     expect(through(placed([], 48000, { fromS: 3, toS: 4 })).length).toBe(0);
@@ -471,9 +527,17 @@ describe.skipIf(!(has('encoders', 'mjpeg', 'pcm_s16le') && has('muxers', 'matros
     expect(await soundClock(twoTracks)).toEqual(steady());
   }, STUCK_MS);
 
-  it.skipIf(!hasFfprobe)('takes the length of the file for the picture\'s where the picture\'s own is not written', async () => {
-    // Matroska writes no length for a track.
-    expect((await pictureOf(inPlace)).lengthS).toBeCloseTo(2, 1); // 2.000
+  it.skipIf(!hasFfprobe)('takes the picture\'s length from the tag Matroska keeps it in, and the file\'s where there is none', async () => {
+    // Two seconds of picture under four of sound. Matroska writes no length for a track, only a tag.
+    const longSound = [...PICTURE, ...sound(4)];
+    expect((await pictureOf(made('long-sound.mkv', ...longSound))).lengthS).toBeCloseTo(2, 1); // 2.000
+    // NUT has neither: the file's length stands in, and the check against damage is only as good as that.
+    if (has('muxers', 'nut')) {
+      ffmpeg(...longSound, '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', at('long-sound.nut'));
+      const length = (await pictureOf(at('long-sound.nut'))).lengthS!;
+      expect(length).toBeGreaterThan(3.5); // 3.99
+      expect(length).toBeLessThan(4.5);
+    }
   }, STUCK_MS);
 
   it('finds a hole in a real file', async () => {
@@ -618,5 +682,22 @@ describe.skipIf(!(has('encoders', 'mpeg2video', 'mp2') && has('muxers', 'mpegts'
     expect(clock.unsteady).toBe(false);
     expect(clock.silences).toEqual([{ before: 0, samples: Math.round(after * HEARD_HZ) }]);
     expect(Math.abs((await pictureOf(inPlace)).soundAfterS!)).toBeLessThan(0.06); // -0.010
+  }, STUCK_MS);
+});
+
+describe.skipIf(!(has('encoders', 'mpeg4', 'aac') && has('muxers', 'mp4')))('a clip cut out of a longer one without re-encoding', () => {
+  const at = folder();
+
+  it('takes the picture from its first frame shown, not from the packets kept before the cut', async () => {
+    // A keyframe every two seconds, cut at 1.3 s: the file keeps the picture's packets from the
+    // keyframe at 0 s, stamped before the cut and never shown. Taken for the picture's start,
+    // they put 1.3 s of silence before a track that is in place.
+    ffmpeg('-f', 'lavfi', '-i', 'testsrc=s=64x64:r=25:d=6', ...sound(6), '-c:v', 'mpeg4', '-g', '50', '-c:a', 'aac', at('long.mp4'));
+    ffmpeg('-ss', '1.3', '-i', at('long.mp4'), '-c', 'copy', at('cut.mp4'));
+    const packets = frameReader(1);
+    packets.push(ffmpeg('-i', at('cut.mp4'), '-map', '0:v:0', '-c', 'copy', '-frames:v', '48', '-f', 'framecrc', '-').toString());
+    expect(packets.done().first(0), 'the file as made: its first picture packet is stamped before zero').toBeLessThan(-1); // -1.32
+    expect(Math.abs((await pictureOf(at('cut.mp4'))).soundAfterS!)).toBeLessThan(0.1); // 0
+    expect(await soundClock(at('cut.mp4'))).toEqual(steady());
   }, STUCK_MS);
 });

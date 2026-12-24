@@ -39,15 +39,17 @@
 - **A video whose sound starts after its picture, or leaves a stretch out** (a screen recording,
   a clip cut out of a longer one). cinecap read such an audio track as if it began with the
   picture and ran on without a break. Captions came early by the delay, the sounds were out of
-  step with the picture, and the last of them could be missing. Words, captions, sounds and
-  voice are now all timed from the picture's first frame. This holds in MP4, MOV, Matroska,
-  WebM, MPEG-TS and MPEG-PS.
+  step with the picture, and the last of them could be missing. With a transcript cinecap
+  makes, words, captions, sounds and voice are now all timed from the picture's first frame.
+  This holds in MP4, MOV, Matroska, WebM, MPEG-TS and MPEG-PS.
   - Only silence is ever added, and only where the file says there is none: before a late
     start, and where the timestamps skip a tenth of a second or more and stay ahead. No sample
-    is dropped or stretched. Drifting or wobbling timestamps, and a stray one, change nothing.
-  - A voice that needs no silence is mixed exactly as before.
-  - A damaged file whose timestamps ask for silence past the end of the picture does not
-    get it.
+    is dropped or stretched. Drifting or wobbling timestamps, and a stray one, change nothing
+    on their own.
+  - A voice that is in step as it comes is mixed exactly as before. So is the voice under a
+    subtitle file or a transcript from elsewhere.
+  - A damaged file whose timestamps ask for silence more than a second past the end of the
+    picture does not get it, where the file says how long its picture runs.
   - A transcript cached by an earlier version is checked on its first use, in a few seconds.
     The video is heard again only if its times were off by more than 50 ms.
   - A timeline saved by an earlier version keeps its old times, and its voice is mixed as

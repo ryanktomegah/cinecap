@@ -95,16 +95,22 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
   const prompt = vocabPrompt(opts.prompt);
   const key = await cacheKey(videoPath, [modelId, language, prompt, `v${PIPELINE_VERSION}`]);
   const cacheFile = join(cacheDir, 'transcripts', `${key}.json`);
-  if (!opts.noCache && existsSync(cacheFile)) {
+  // A transcript whose times silence moved (by more than CLOCK_SLACK_S) is kept beside the
+  // entry an earlier version reads, not in its place: that version mixes the voice as it comes,
+  // and would put these words out of step with it.
+  const movedFile = join(cacheDir, 'transcripts', `${key}.picture.json`);
+  const entry = !opts.noCache && [movedFile, cacheFile].find((f) => existsSync(f));
+  if (entry) {
     try {
-      const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as { transcript: Transcript; report: TranscribeReport };
+      const cached = JSON.parse(await readFile(entry, 'utf8')) as { transcript: Transcript; report: TranscribeReport; asItCame?: boolean };
       // An entry from before transcripts said what their times count from is kept when both
       // counts agree for this file, and says so from then on. When that cannot be told (no
-      // ffmpeg to look with), it is used as it always was, and asked again the next time.
-      const moved = cached.transcript.clock === CLOCK ? false : await audioMoves(videoPath).catch(() => null);
+      // ffmpeg to look with), it is used as it always was, and asked again the next time. One
+      // this version made without being able to put it in step is used as it is.
+      const moved = cached.transcript.clock === CLOCK ? false : cached.asItCame ? null : await audioMoves(videoPath).catch(() => null);
       if (moved !== true) {
         const transcript: Transcript = moved === false ? { ...cached.transcript, clock: CLOCK } : cached.transcript;
-        if (moved === false && cached.transcript.clock !== CLOCK) await store(cacheFile, { ...cached, transcript }).catch(() => undefined);
+        if (moved === false && cached.transcript.clock !== CLOCK) await store(entry, { ...cached, transcript }).catch(() => undefined);
         progress(100);
         const report = { ...cached.report, cached: true };
         opts.onReport?.(report);
@@ -135,7 +141,7 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
       const read = await readWav(wav);
       const sampleRate = read.sampleRate;
       const frames = await framesOf(stamps);
-      const inStep = sampleRate === HEARD_HZ && frames.reduce((n, f) => n + f.samples, 0) === read.pcm.length
+      const inStep = sampleRate === HEARD_HZ && Math.abs(frames.reduce((n, f) => n + f.samples, 0) - read.pcm.length) < 0.5
         ? await soundClock(videoPath, { frames }).catch(() => null) : null;
       const pcm = withSilences(read.pcm, inStep?.silences ?? []);
       if (pcm !== read.pcm) await writeFile(wav, wavBytes(pcm, sampleRate));
@@ -266,7 +272,9 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
       };
       transcript.meta = { ...report, ...(recovered ? { recoveredWords: recovered } : {}) };
       // A cache that cannot be written costs the next run its time, not this one its transcript.
-      await mkdir(join(cacheDir, 'transcripts'), { recursive: true }).then(() => store(cacheFile, { transcript, report })).catch(() => undefined);
+      const far = pcm.length - read.pcm.length > CLOCK_SLACK_S * sampleRate;
+      await mkdir(join(cacheDir, 'transcripts'), { recursive: true })
+        .then(() => store(far ? movedFile : cacheFile, { transcript, report, ...(inStep ? {} : { asItCame: true }) })).catch(() => undefined);
       progress(100);
       opts.onReport?.(report);
       return transcript;

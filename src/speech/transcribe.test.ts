@@ -544,10 +544,12 @@ describe.skipIf(!hasMatroska)('the clock of a transcript', () => {
     expect(t.meta).toMatchObject({ audioMs: 1500, cached: false });
     expect(t, 'nothing says these times count from the picture').not.toHaveProperty('clock');
     expect(stored('cache-short').transcript, 'nor does the entry').not.toHaveProperty('clock');
-    // so the next run looks at the audio, and hears the video again with its silence in
+    expect(stored('cache-short'), 'which says it was made of the audio as it came').toMatchObject({ asItCame: true });
+    // The next run uses it as it is. Hearing the video again would end the same way, on every run.
     const next = await transcribe(unseen(late), o);
-    expect(next).toMatchObject({ clock: 'picture', meta: { audioMs: 1800, cached: false } });
-    expect(whisperRuns()).toBe(before + 2);
+    expect(next, 'still no claim').not.toHaveProperty('clock');
+    expect(next.meta).toMatchObject({ audioMs: 1500, cached: true });
+    expect(whisperRuns(), 'whisper is not asked again').toBe(before + 1);
   }, STUCK_MS);
 
   it.each([['in place', 'in-place.mkv', 1500], ['40 ms after its place', 'late-40.mkv', 1540]])(
@@ -584,6 +586,32 @@ describe.skipIf(!hasMatroska)('the clock of a transcript', () => {
       expect(whisperRuns(), 'whisper is asked again').toBe(before + 1);
       expect(stored(cache)).toMatchObject({ transcript: { clock: 'picture', words: [] } });
     }, STUCK_MS);
+
+  it('keeps the words of a late video beside the entry an earlier version reads, not in its place', async () => {
+    // An earlier version takes any entry under the video's key, and mixes the voice as it
+    // comes: these words, 0.3 s later than its own, would be out of step with it.
+    const o = options('cache-beside');
+    await transcribe(late, o);
+    const folder = join(dir, 'cache-beside', 'transcripts');
+    const [mine] = readdirSync(folder);
+    expect(mine).toMatch(/\.picture\.json$/);
+    const theirs = mine!.replace('.picture.json', '.json');
+    const old = JSON.stringify({ transcript: { language: 'en', source: 'whisper.cpp', words: [{ text: 'old', startMs: 100, endMs: 300, confidence: null }] },
+      report: { model: 'm', dtw: null, cached: false, audioMs: 1500 } });
+    writeFileSync(join(folder, theirs), old);
+    const before = whisperRuns();
+    const again = await transcribe(late, o);
+    expect(again).toMatchObject({ clock: 'picture', words: [], meta: { cached: true, audioMs: 1800 } });
+    expect(whisperRuns(), 'whisper is not run again').toBe(before);
+    expect(readFileSync(join(folder, theirs), 'utf8'), 'the earlier version\'s entry is as it was').toBe(old);
+    // With only that entry there, the video is heard again, and the entry still stands.
+    rmSync(join(folder, mine!));
+    const heardAgain = await transcribe(late, o);
+    expect(heardAgain).toMatchObject({ clock: 'picture', words: [], meta: { cached: false, audioMs: 1800 } });
+    expect(whisperRuns()).toBe(before + 1);
+    expect(readFileSync(join(folder, theirs), 'utf8')).toBe(old);
+    expect(readdirSync(folder).sort()).toEqual([theirs, mine].sort());
+  }, STUCK_MS);
 
   it('serves the transcript of a late video from the cache the next time', async () => {
     const o = options('cache-late-twice');
@@ -691,7 +719,9 @@ describe.skipIf(!hasTs)('the clock of a transcript, in MPEG-TS', () => {
 
 // Timestamps a file should not have, written with the setts bitstream filter over a clean file:
 // four seconds of picture, a voice with its tone at 0.5 s and at 3 s.
-const hasSetts = hasMatroska && ffmpegHas('-encoders', 'aac') && ffmpegHas('-muxers', 'mp4') && ffmpegHas('-bsfs', 'setts');
+// The picture's length, which those timestamps are judged against, is read with ffprobe.
+const hasSetts = hasMatroska && ffmpegHas('-encoders', 'aac') && ffmpegHas('-muxers', 'mp4') && ffmpegHas('-bsfs', 'setts')
+  && spawnSync('ffprobe', ['-version']).status === 0;
 describe.skipIf(!hasSetts)('timestamps that are not believed', () => {
   const stray = join(dir, 'stray.mkv');
   const skipping = join(dir, 'skipping.mp4');
@@ -721,6 +751,12 @@ describe.skipIf(!hasSetts)('timestamps that are not believed', () => {
     // Its times count from the picture all the same: the sound mix goes by that to read the track
     // by the count of its samples, as the words were.
     expect(t.clock).toBe('picture');
+    // An earlier version's words for it are right too, and are kept: nothing was added.
+    age('cache-stray');
+    const again = await transcribe(unseen(stray), options('cache-stray'));
+    expect(again.words.map((w) => w.text)).toEqual(['kept']);
+    expect(again).toMatchObject({ clock: 'picture', meta: { cached: true } });
+    expect(whisperRuns(), 'whisper is not asked again').toBe(before + 1);
   }, STUCK_MS);
 
   it('adds nothing when the timestamps ask for silence past the end of the picture', async () => {
@@ -746,5 +782,30 @@ describe.skipIf(!hasSetts)('timestamps that are not believed', () => {
     expect(seconds).toBeLessThan(4.2);
     expect(whisperRuns() - before, 'whisper is asked once, for the whole of it').toBe(1);
     expect(t.clock).toBe('picture');
+  }, STUCK_MS);
+});
+
+// MP3 at 16 kHz comes in frames of 576 samples: counted as seconds, 576.0000000000001 each, and
+// the frames never added up to the samples. The audio was then used as it came, and the video
+// heard again on every run.
+const hasMp3 = ffmpegHas('-encoders', 'mjpeg') && ffmpegHas('-encoders', 'libmp3lame') && ffmpegHas('-muxers', 'mov');
+describe.skipIf(!hasMp3)('a track in frames of 576 samples', () => {
+  const lateMp3 = join(dir, 'late-mp3.mov');
+  beforeAll(() => {
+    make(lateMp3, ...picture(3), '-itsoffset', '0.7', ...voice('between(t,0.5,0.6)', 2), '-c:v', 'mjpeg', '-c:a', 'libmp3lame', '-ar', '16000', '-ac', '1');
+  }, STUCK_MS);
+
+  it('is put in step with the picture like any other, and served from the cache the next time', async () => {
+    const o = options('cache-mp3');
+    const before = whisperRuns();
+    const t = await transcribe(lateMp3, o);
+    expect(t.clock).toBe('picture');
+    const { seconds } = listened();
+    // measured 2.72 s: 0.63 s of silence, then the track with the lead-in its encoder gives it
+    expect(seconds).toBeGreaterThan(2.4);
+    expect(seconds).toBeLessThan(3.0);
+    const again = await transcribe(lateMp3, o);
+    expect(again).toMatchObject({ clock: 'picture', meta: { cached: true } });
+    expect(whisperRuns(), 'whisper is asked once').toBe(before + 1);
   }, STUCK_MS);
 });
