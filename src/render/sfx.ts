@@ -99,7 +99,7 @@ export function sfxCues(timeline: Timeline, kinds?: ReadonlySet<string>): SfxCue
   for (const g of timeline.groups) {
     for (const w of g.words) {
       if (!w.sound) continue;
-      directed.push({ atMs: Math.max(0, Math.round(wordAppearMs(w, g))), kind: w.sound, gain: GAIN[w.sound] ?? 1 });
+      directed.push({ atMs: Math.max(0, Math.round(wordAppearMs(w, g))), kind: w.sound, gain: Object.hasOwn(GAIN, w.sound) ? GAIN[w.sound] ?? 1 : 1 });
     }
   }
   if (directed.length) return withText(timeline, kinds, directed).sort((a, b) => a.atMs - b.atMs);
@@ -234,9 +234,13 @@ export function bundledSfxDir(): string {
   throw new Error('cinecap: bundled sounds folder (assets/sfx) not found');
 }
 
+/** `kind.ext`, `kind.variant.ext`, a numbered take `kind.2.ext`, or a layer `kind-low.ext`. */
+const RECIPE = /^([a-z]+(?:\.[a-z]+)?)(?:\.(\d+))?([-_ ].*)?$/;
+const recipeOf = (file: string) => RECIPE.exec(file.slice(0, file.lastIndexOf('.')).toLowerCase());
+/** At least one file cinecap can read a sound name from. */
 const hasSounds = (dir: string) => {
   try {
-    return readdirSync(dir).some((n) => EXT.some((e) => n.toLowerCase().endsWith(e)));
+    return readdirSync(dir).some((n) => EXT.some((e) => n.toLowerCase().endsWith(e)) && recipeOf(n));
   } catch {
     return false;
   }
@@ -253,8 +257,8 @@ export function personalSfxDir(env: Record<string, string | undefined> = process
     if (!hasSounds(named)) throw new Error(`CINECAP_SFX_DIR has no sound files: ${named}`);
     return resolve(named);
   }
-  const dir = join(env.XDG_CONFIG_HOME || join(home, '.config'), 'cinecap', 'sfx');
-  return hasSounds(dir) ? dir : undefined;
+  const places = [...(env.XDG_CONFIG_HOME ? [env.XDG_CONFIG_HOME] : []), join(home, '.config')];
+  return places.map((p) => join(p, 'cinecap', 'sfx')).find(hasSounds);
 }
 
 let ownDir: (() => string | undefined) | undefined;
@@ -291,8 +295,7 @@ export function sfxFiles(dir?: string): Record<string, string[][]> {
     notice?.(`your own folder: ${root} (${names.length} files)`);
   }
   const out: Record<string, string[][]> = {};
-  const recipe = /^([a-z]+(?:\.[a-z]+)?)(?:\.(\d+))?([-_ ].*)?$/;
-  const stem = (n: string) => recipe.exec(n.slice(0, n.lastIndexOf('.')).toLowerCase());
+  const stem = recipeOf;
   const stems = names.map((n) => stem(n)?.[1]).filter((k): k is string => !!k);
   for (const k of new Set([...SFX_KINDS, ...stems])) {
     const recipes = new Map<number, { main?: string; layers: string[] }>();
@@ -365,19 +368,27 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
   const levels = hasSource && sfx ? await measureSource(ffmpeg, timeline.video.path) : { voiceDb: 0, momentary: [] };
   const candidates = sfx ? sfxCues(timeline, families) : [];
   // Openings differ a lot in how long they climb: measure them before choosing one.
-  const climbing = candidates.some((c) => c.kind === 'open') ? [...names].filter((k) => k.split('.')[0] === 'open') : [];
-  const measured = await analyzeSounds(ffmpeg, climbing.flatMap((k) => files[k]![0] ?? []));
-  const climbs = Object.fromEntries(climbing.map((k) => [k, Math.max(0, ...files[k]![0]!.map((f) => measured[f]!.peakMs))]));
+  // A word that names its own sound takes the arrangement over: nothing to choose then.
+  const directs = timeline.groups.some((g) => g.words.some((w) => w.sound));
+  const climbing = !directs && candidates.some((c) => c.kind === 'open') ? [...names].filter((k) => k.split('.')[0] === 'open') : [];
+  const measured: Record<string, SoundInfo> = {};
+  for (const f of climbing.flatMap((k) => files[k]![0] ?? [])) {
+    // An opening that cannot be read only matters if it is the one chosen: it fails then, as before.
+    try {
+      Object.assign(measured, await analyzeSounds(ffmpeg, [f]));
+    } catch { /* judged when chosen */ }
+  }
+  const climbs = Object.fromEntries(climbing.map((k) => [k, Math.max(0, ...files[k]![0]!.map((f) => measured[f]?.peakMs ?? 0))]));
   const cues = sfx ? arrangeSound(timeline, candidates, names, levels, climbs)
     .map((c) => ({ ...c, kind: recipeFor(files, c.kind) })) : [];
   // A word directed with a sound this folder has nothing for would stay silent without a word.
   const silent = [...new Set(cues.map((c) => c.kind).filter((k) => !Object.hasOwn(files, k)))];
   if (silent.length) notice?.(`no file for ${silent.join(', ')}: ${silent.length > 1 ? 'those sounds play' : 'that sound plays'} nothing`);
   if (sfxDb != null && (!Number.isFinite(sfxDb) || sfxDb < -24 || sfxDb > 6)) throw new Error('sfxDb must be between -24 and 6');
-  const info = { ...measured, ...await analyzeSounds(ffmpeg, cues.flatMap((cue) => files[cue.kind]?.flat() ?? []).filter((f) => !measured[f])) };
+  const info = { ...measured, ...await analyzeSounds(ffmpeg, cues.flatMap((cue) => (Object.hasOwn(files, cue.kind) ? files[cue.kind]!.flat() : [])).filter((f) => !measured[f])) };
   // A long custom rise may move the actual impact past the word. Protect that
   // moment from automatic ticks too. Explicitly placed words always win.
-  const directed = timeline.groups.some((g) => g.words.some((w) => w.sound));
+  const directed = directs;
   const open = cues.find((c) => c.kind.split('.')[0] === 'open');
   if (open && !directed) {
     const peaks = files[open.kind]?.[0]?.map((f) => info[f]!.peakMs) ?? [];

@@ -249,11 +249,16 @@ export function enrichFoley(
   return [...base, ...extra].sort((a, b) => a.atMs - b.atMs);
 }
 
+const KEYS = ['type', 'text.lock', 'typeline', 'text', 'text.solid'];
+const CAMERAS = ['shutter', 'text.cam', 'shutter.stop'];
+/** Whether this kit has any of the key or camera sounds the tactile arrangement is made of. */
+export const hasTactile = (names: Set<string>) => [...KEYS, ...CAMERAS].some((k) => names.has(k));
+
 /** Use the director's timing and phrase roles, but restrict sustained movement
  * to the opening. Deliberate list runs retain their mechanical rhythm. */
 export function tactileFoley(cues: SfxCue[], names: Set<string>, take: number): SfxCue[] {
-  const keys = ['type', 'text.lock', 'typeline', 'text', 'text.solid'].filter(k => names.has(k));
-  const cameras = ['shutter', 'text.cam', 'shutter.stop'].filter(k => names.has(k));
+  const keys = KEYS.filter(k => names.has(k));
+  const cameras = CAMERAS.filter(k => names.has(k));
   const impacts = ['hit.clasp', 'hit.press', 'hit.ring', 'hit'].filter(k => names.has(k));
   if (!keys.length && !cameras.length) return cues;
   const out: SfxCue[] = [];
@@ -261,7 +266,9 @@ export function tactileFoley(cues: SfxCue[], names: Set<string>, take: number): 
   const turns = new Map<string[], number>();
   for (const c of cues) {
     const t = c.atMs;
-    if (/^open(\.|$)/.test(c.kind) && !opened && t < 4000) {
+    // The director makes one opening and may land it late: after an introduction, on the key
+    // word of a first question, or when the speaker starts late. It is still the opening.
+    if (/^open(\.|$)/.test(c.kind) && !opened) {
       out.push({ ...c, gain: c.gain * .74 }); opened = true; continue;
     }
     if (c.reason?.startsWith('list') && c.kind === 'shutter') {

@@ -279,8 +279,15 @@ describe('the user\'s own sound folder', () => {
     expect(personalSfxDir({}, home)).toBeUndefined(); // a folder without sounds changes nothing
     writeFileSync(join(own, 'type.wav'), '');
     expect(personalSfxDir({}, home)).toBe(own);
-    const xdg = mkdtempSync(join(tmpdir(), 'xdg-'));
-    expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBeUndefined();
+    // Another config home that holds no sounds does not hide the folder in ~/.config; one that does wins.
+    let xdg = mkdtempSync(join(tmpdir(), 'xdg-'));
+    expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBe(own);
+    mkdirSync(join(xdg, 'cinecap', 'sfx'), { recursive: true });
+    writeFileSync(join(xdg, 'cinecap', 'sfx', '01 Click.ogg'), ''); // no sound name can be read from this
+    expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBe(own);
+    writeFileSync(join(xdg, 'cinecap', 'sfx', 'shutter.ogg'), '');
+    expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBe(join(xdg, 'cinecap', 'sfx'));
+    xdg = mkdtempSync(join(tmpdir(), 'xdg-'));
     expect(personalSfxDir({ CINECAP_SFX_DIR: 'builtin' }, home)).toBeUndefined();
     expect(personalSfxDir({ CINECAP_SFX_DIR: '' }, home)).toBeUndefined();
     expect(personalSfxDir({ CINECAP_SFX_DIR: own }, mkdtempSync(join(tmpdir(), 'other-')))).toBe(own);
@@ -378,6 +385,37 @@ describe('sound direction', () => {
     }
     expect(recipeFor(files, 'laser')).toBe('laser');
     expect(recipeFor(files, 'constructor')).toBe('constructor');
+  });
+
+  it('keeps the opening when it lands late, as for a speaker who starts after four seconds', () => {
+    const t = timeline([group(0, [word(6000, { text: 'Hello' })]), group(1, [word(7200, { text: 'everyone.' })]),
+      group(2, [word(12000, { text: 'welcome.' })])], undefined);
+    t.video.durationMs = 14000;
+    const open = plan(t).filter((c) => c.kind.startsWith('open'));
+    expect(open).toHaveLength(1);
+    expect(open[0]!.atMs).toBeGreaterThanOrEqual(4000);
+  });
+
+  it('keeps the wider arrangement at its own density when the tactile one cannot apply', () => {
+    const t = timeline(Array.from({ length: 40 }, (_, i) =>
+      group(i, [word(500 + i * 900, { text: ['people', 'but', 'the', 'money', 'story.'][i % 5]!, tier: i % 2 ? 'normal' : 'key' })])), undefined);
+    t.video.durationMs = 38000;
+    const run = (names: Set<string>, style: Partial<StyleOptions>) => {
+      const edit = { ...t, style: { ...t.style, ...style } } as Timeline;
+      return arrangeSound(edit, sfxCues(edit, new Set([...names].map((k) => k.split('.')[0]!))), names, levels);
+    };
+    // A folder in the old layout has no keys or shutters to play.
+    const old = new Set(['whoosh', 'glitch', 'hit', 'pop', 'open', 'close']);
+    expect(run(old, {})).toEqual(run(old, { sfxPalette: 'cinematic' }));
+    expect(run(kit, { sfxText: false })).toEqual(run(kit, { sfxText: false, sfxPalette: 'cinematic' }));
+    expect(run(kit, {}).length).toBeGreaterThan(run(kit, { sfxPalette: 'cinematic' }).length);
+  });
+
+  it('treats a directed word named like an object method as an unknown sound', () => {
+    const t = clip('Why?');
+    t.groups[0]!.words[0]!.sound = 'constructor';
+    t.style.sfxText = false;
+    expect(sfxCues(t, new Set(['text'])).map((c) => [c.kind, c.gain])).toEqual([['constructor', 1]]);
   });
 
   it('ships every sound the default arrangement asks for', () => {

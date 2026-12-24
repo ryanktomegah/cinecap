@@ -3,7 +3,7 @@
 import type { LaidOutGroup, Timeline } from '../core/types.js';
 import { tieHash } from '../speech/director.js';
 import { LEAD_MS, wordAppearMs } from './animate.js';
-import { enrichFoley, planFoley, relativeLevel, tactileFoley } from './foley.js';
+import { enrichFoley, hasTactile, planFoley, relativeLevel, tactileFoley } from './foley.js';
 import type { SfxCue } from './sfx.js';
 
 /** How full the default (tactile) arrangement is: one command gives the whole design, with no option to know. */
@@ -157,9 +157,10 @@ export function arrangeSound(
   const standard = out.filter((c) => c === close || !close || Math.abs(c.atMs - close.atMs) >= 1100)
     .sort((a, b) => a.atMs - b.atMs)
     .map((c) => c.reason || c.kind === 'open' || c.kind.includes('.') ? c : vary(c));
-  const cinematic = timeline.style.sfxPalette === 'cinematic';
-  const density = timeline.style.sfxDensity ?? (cinematic ? 1 : TACTILE_DENSITY);
+  // The fuller default belongs to the tactile arrangement. A kit without keys or shutters, or a
+  // timeline with the text layer off, keeps the wider arrangement at its own density.
+  const tactile = timeline.style.sfxPalette !== 'cinematic' && timeline.style.sfxText !== false && hasTactile(names);
+  const density = timeline.style.sfxDensity ?? (tactile ? TACTILE_DENSITY : 1);
   const rich = enrichFoley(standard, groups, names, levels, density, timeline.style.sfxText !== false, take);
-  return !cinematic && timeline.style.sfxText !== false
-    ? tactileFoley(rich, names, take) : rich;
+  return tactile ? tactileFoley(rich, names, take) : rich;
 }
