@@ -1,12 +1,14 @@
 import { arrangeSound } from './sound-director.js';
 import { wordAppearMs } from './animate.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ON_FILE_CLOCK } from '../core/audio.js';
+import { placed, soundClock } from '../core/audio.js';
+import type { SoundClock } from '../core/audio.js';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { MIN_GAP_MS, bundledSfxDir, personalSfxDir, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays, useSfxDir } from './sfx.js';
+import { MIN_GAP_MS, bundledSfxDir, measureSource, personalSfxDir, prepareSound, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays, useSfxDir } from './sfx.js';
+import type { SfxCue } from './sfx.js';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -282,7 +284,88 @@ describe('key-word sounds', () => {
   });
 });
 
+describe('the voice of a mix, as ffmpeg is asked for it', () => {
+  const FORMAT = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
+  // Padded past the cut; padding that came without a timestamp is stamped.
+  const padded = (seconds: string) => `apad=whole_dur=${seconds},asetpts='if(isnan(PTS),round(N/SR/TB),PTS)'[voice]`;
+  const files = { click: [['/s/click.wav']], tone: [['/s/tone.wav']] };
+  const sounds = ['-i', '/s/click.wav', '-i', '/s/tone.wav'];
+  const cues = [{ kind: 'click', atMs: 600, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+  // A lead of 0.3 s and a hole of half a second one second in, counted at 16 kHz as soundClock counts them.
+  const clock = { silences: [{ before: 0, samples: 4800 }, { before: 16000, samples: 8000 }], unsteady: false, source: '/v/talk.mkv' };
+  /** The voice's part of a graph: its first chain. */
+  const voiceOf = (m: { graph: string }) => m.graph.split(';')[0]!;
+
+  it('gives every mix a first input that outlasts the clip', () => {
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
+    expect(m.graph).toMatch(/anullsrc=[^;]*atrim=duration=18\.000\[clock\]/); // the clip plus the longest tail
+    expect(m.graph).toContain('[clock][s0_0d][s1_0d]amix=inputs=3:normalize=0:duration=longest,afade=t=out');
+    // A voice that needs no silence is read as it always was, byte for byte: its format, then
+    // padded past the cut. Nothing looks at its timestamps or counts its samples.
+    expect(voiceOf(m)).toBe(`[0:a:0]${FORMAT},${padded('3.000')}`);
+    expect(m.graph.slice(voiceOf(m).length)).not.toContain('asetpts='); // no clock is rebuilt for the sounds or the mix
+  });
+
+  it('levels the voice right after it is read, whichever way it is read', () => {
+    const o = { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' };
+    expect(voiceOf(sfxMix(cues, files, { ...o, voiceDb: 3 })!)).toBe(`[0:a:0]${FORMAT},volume=3.00dB,${padded('3.000')}`);
+    expect(voiceOf(sfxMix(cues, files, { ...o, voiceDb: -4.5 })!)).toBe(`[0:a:0]${FORMAT},volume=-4.50dB,${padded('3.000')}`);
+    expect(voiceOf(sfxMix(cues, files, { ...o, voiceDb: 0 })!)).not.toContain('volume=');
+    const silenced = placed(clock.silences, 48000, { fromS: 0, toS: 3 });
+    expect(voiceOf(sfxMix(cues, files, { ...o, voiceDb: 3, clock })!)).toBe(`[0:a:0]${FORMAT},${silenced},volume=3.00dB,${padded('3.000')}`);
+  });
+
+  it('reads a voice that needs silence whole, puts the silences in, then cuts it to the clip', () => {
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 2, voice: '0:a:0', clock })!;
+    // The clip and the second its padding covers, from the picture's first frame.
+    expect(voiceOf(m)).toBe(`[0:a:0]${FORMAT},${placed(clock.silences, 48000, { fromS: 0, toS: 3 })},${padded('3.000')}`);
+    expect(m.inputs, 'no input is added').toEqual(sounds);
+  });
+
+  it('from a start time, reads such a voice from an input of its own that no seek has touched', () => {
+    // After a seek ffmpeg hands the track over by its timestamps: the count of its samples is lost.
+    const m = sfxMix(cues, files, { fromMs: 500, durMs: 2000, firstInput: 2, voice: '0:a:0', clock })!;
+    expect(m.inputs).toEqual([...sounds, '-i', '/v/talk.mkv']);
+    // Inputs 2 and 3 are the sounds: the voice's own is the next one.
+    expect(voiceOf(m)).toBe(`[4:a:0]${FORMAT},${placed(clock.silences, 48000, { fromS: 0.5, toS: 3.5 })},${padded('3.000')}`);
+    expect(m.graph).toContain('[2:a]');
+    expect(m.graph).toContain('[3:a]');
+    expect(m.graph).not.toContain('[0:a:0]');
+    const one = sfxMix([cues[0]!], files, { fromMs: 500, durMs: 2000, firstInput: 1, voice: '0:a:0', clock })!;
+    expect(one.inputs).toEqual(['-i', '/s/click.wav', '-i', '/v/talk.mkv']);
+    expect(voiceOf(one).startsWith(`[2:a:0]${FORMAT},`)).toBe(true);
+  });
+
+  it('reads a voice whose timestamps cannot be trusted the same way, though it needs no silence', () => {
+    const unsteady = { silences: [], unsteady: true, source: '/v/talk.mkv' };
+    const whole = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 2, voice: '0:a:0', clock: unsteady })!;
+    expect(voiceOf(whole)).toBe(`[0:a:0]${FORMAT},${placed([], 48000, { fromS: 0, toS: 3 })},${padded('3.000')}`);
+    expect(whole.inputs).toEqual(sounds);
+    const from = sfxMix(cues, files, { fromMs: 500, durMs: 2000, firstInput: 2, voice: '0:a:0', clock: unsteady })!;
+    expect(voiceOf(from)).toBe(`[4:a:0]${FORMAT},${placed([], 48000, { fromS: 0.5, toS: 3.5 })},${padded('3.000')}`);
+    expect(from.inputs).toEqual([...sounds, '-i', '/v/talk.mkv']);
+  });
+
+  it('leaves the voice and its clock out of the sounds made for an editor', () => {
+    const o = { fromMs: 500, durMs: 2000, firstInput: 0, stem: true, voiceDb: 3 };
+    const stem = sfxMix(cues, files, { ...o, voice: '0:a:0', clock })!;
+    expect(stem).toEqual(sfxMix(cues, files, { ...o, voice: null })!);
+    expect(stem.inputs).toEqual(sounds);
+    expect(stem.graph).not.toContain('[voice]');
+    expect(stem.graph).toContain('[effects]amix=inputs=1:');
+  });
+});
+
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+// Some builds of ffmpeg lack an encoder or a muxer. Whether this one can make a kind of fixture
+// is found by making a fifth of a second of it: the tests that need it are skipped where it
+// cannot, and those that need only lavfi and WAV still run.
+const makes = (...kind: string[]) => hasFfmpeg && spawnSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=0.2',
+  '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=0.2', ...kind, '-'], { stdio: 'ignore', timeout: 20000 }).status === 0;
+const PICTURE = ['-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-f', 'matroska'];
+const canPicture = makes(...PICTURE);
+const canRestamp = canPicture && makes('-bsf:a', 'setts=ts=TS', ...PICTURE);
+const canTs = makes('-c:v', 'mpeg2video', '-c:a', 'aac', '-f', 'mpegts');
 
 describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
   // ffmpeg's amix takes its clock from its first input and loses it when that input ends before
@@ -292,50 +375,47 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
   // A test's own timeout cannot stop a synchronous call: an ffmpeg that hangs is stopped here.
   const STUCK_MS = 20000;
   let dir = '';
+  let kit = '';
   let files: Record<string, string[][]> = {};
   let voice = '';
   let empty = '';
-  let lateVoice = '';
-  let holedVoice = '';
-  let farVoice = '';
   let said = '';
-  let saidRounded = '';
   let said44 = '';
+  const make = (name: string, src: string, ...cut: string[]) => {
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', src, '-ac', '2', '-ar', '48000', ...cut, join(dir, name)], { timeout: STUCK_MS });
+    return join(dir, name);
+  };
   // Made here and not in the block's body: that body runs even when the block is skipped.
   beforeAll(() => {
     dir = temp('mix-');
-    const make = (name: string, src: string, ...cut: string[]) => {
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', src, '-ac', '2', '-ar', '48000', ...cut, join(dir, name)], { timeout: STUCK_MS });
-      return join(dir, name);
-    };
     files = { tone: [[make('tone.wav', 'sine=f=440:d=3')]], click: [[make('click.wav', 'sine=f=1000:d=0.1')]] };
     voice = make('voice.wav', 'anullsrc=r=48000:cl=stereo:d=3');
     empty = make('empty.wav', 'anullsrc=r=48000:cl=stereo', '-t', '0'); // an audio track with no sound in it
-    // A picture with a voice beside it: a 200 Hz tone a tenth of a second long at each of `said`
-    // (seconds into the voice track). `late` starts the track that long after the picture, and
-    // `hole` leaves a stretch out of it, timestamps included.
-    const talk = (name: string, o: { said: number[]; voiceS: number; late?: number; pictureS?: number; hole?: [number, number] }) => {
-      const tones = o.said.map((at) => `between(t,${at},${at + 0.1})`).join('+');
-      const cut = o.hole ? `,aselect='not(between(t,${o.hole[0]},${o.hole[1]}))'` : '';
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=s=16x16:r=25:d=${o.pictureS ?? 2}`,
-        ...(o.late ? ['-itsoffset', String(o.late)] : []), '-f', 'lavfi', '-i', `aevalsrc='0.5*sin(2*PI*200*t)*(${tones})':s=48000:d=${o.voiceS}${cut}`,
-        '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-ac', '2', join(dir, name)], { timeout: STUCK_MS });
-      return join(dir, name);
-    };
-    lateVoice = talk('late.mkv', { said: [0.5], voiceS: 1.5, late: 0.3 });
-    holedVoice = talk('hole.mkv', { said: [0.2, 1.8], voiceS: 2, hole: [0.5, 1.5] });
-    farVoice = talk('far.mkv', { said: [0.5], voiceS: 1.5, late: 3, pictureS: 5 });
-    // The same voice twice, in place both times: as a WAV, and beside a picture in a container
-    // that rounds every timestamp to a millisecond. And one at 44.1 kHz, in frames a seek cuts into.
-    said = make('said.wav', "aevalsrc='0.4*sin(2*PI*200*t)*gt(sin(2*PI*3*t),0)':s=48000:d=2");
-    saidRounded = join(dir, 'said.mkv');
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=2', '-i', said, '-c:v', 'mjpeg', '-c:a', 'copy', saidRounded], { timeout: STUCK_MS });
-    said44 = join(dir, 'said44.m4a');
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*200*t)*gt(sin(2*PI*3*t),0)':s=44100:d=3", '-ac', '2', '-c:a', 'aac', said44], { timeout: STUCK_MS });
+    // A voice that is in place, on for the first half of every third of a second: at 48 kHz and at 44.1 kHz.
+    said = make('said.wav', "aevalsrc='0.4*sin(2*PI*200*t)*gt(sin(2*PI*3*t),0)':s=48000:d=3");
+    said44 = make('said44.wav', "aevalsrc='0.4*sin(2*PI*200*t)*gt(sin(2*PI*3*t),0)':s=44100:d=3", '-ar', '44100');
+    // A sound folder of the test's own, for prepareSound: never the one in the user's home.
+    kit = join(dir, 'kit');
+    mkdirSync(kit);
+    make(join('kit', 'click.wav'), 'sine=f=1000:d=0.1');
   }, 30000);
-  const mixed = (m: { inputs: string[]; graph: string }, before: string[] = []) => {
-    const pcm = execFileSync('ffmpeg', ['-v', 'error', ...before, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', '-f', 'f32le', '-ac', '1', '-ar', '48000', '-'], { maxBuffer: 1 << 25, timeout: STUCK_MS });
-    return new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
+  const floats = (pcm: Buffer) => new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
+  const bytes = (x: Float32Array) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+  const PCM = ['-f', 'f32le', '-ac', '1', '-ar', '48000'];
+  type Mix = { inputs: string[]; graph: string };
+  /** The mix as a preview runs it: the file's sound is its only track in use, and nothing cuts it. `cut` adds a burn's -t. */
+  const mixed = (m: Mix, before: string[] = [], cut: string[] = []) =>
+    floats(execFileSync('ffmpeg', ['-v', 'error', ...before, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', ...cut, ...PCM, '-'], { maxBuffer: 1 << 25, timeout: STUCK_MS }));
+  /**
+   * The mix as a burn runs it (encode.ts): the start time ahead of the video, frames beside it as
+   * input 1, the picture started at its first frame in the same graph, and a cut on the output.
+   */
+  const burned = (m: Mix, video: string, o: { fromMs?: number; durMs: number }) => {
+    const seconds = (o.durMs / 1000).toFixed(3);
+    return floats(execFileSync('ffmpeg', ['-v', 'error', ...(o.fromMs ? ['-ss', (o.fromMs / 1000).toFixed(3)] : []), '-i', video,
+      '-f', 'lavfi', '-i', `color=s=16x16:r=25:d=${seconds}`, ...m.inputs,
+      '-filter_complex', `[0:v]setpts=PTS-STARTPTS[base];[base][1:v]overlay=0:0:eof_action=pass[v];${m.graph}`,
+      '-map', '[v]', '-t', seconds, '-f', 'null', '-', '-map', '[aout]', '-t', seconds, ...PCM, 'pipe:1'], { maxBuffer: 1 << 25, timeout: STUCK_MS }));
   };
   const level = (x: Float32Array, fromS: number, toS: number) => {
     const a = Math.round(fromS * 48000), b = Math.round(toS * 48000);
@@ -344,6 +424,41 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
     return Math.sqrt(sum / (b - a));
   };
   const LOUD = 0.02; // a lavfi sine at half gain measures 0.044
+  const QUIET = 0.001; // between the sounds of these fixtures a mix measures 0
+
+  type Clock = { clock?: SoundClock & { source: string } };
+  /** What prepareSound hands the mix for a video whose times count from the picture. */
+  const clockFor = async (video: string): Promise<Clock> => {
+    const clock = await soundClock(video);
+    return clock.silences.length || clock.unsteady ? { clock: { ...clock, source: video } } : {};
+  };
+  type Cut = Clock & { fromMs?: number; durMs: number };
+  const cueList = [{ kind: 'click', atMs: 1100, gain: 0.5 }, { kind: 'click', atMs: 1750, gain: 0.5 }];
+  /** A clip of the video with its voice under those sounds, as a preview makes it and as a burn does. */
+  const preview = (video: string, cues: SfxCue[], o: Cut) =>
+    mixed(sfxMix(cues, files, { fromMs: 0, ...o, firstInput: 1, voice: '0:a:0' })!, ['-i', video]);
+  const burn = (video: string, cues: SfxCue[], o: Cut) =>
+    burned(sfxMix(cues, files, { fromMs: 0, ...o, firstInput: 2, voice: '0:a:0' })!, video, o);
+  /**
+   * The clip holds a sound at each of `at` (seconds; each a tenth of a second long, a little more
+   * for a click played lower) and nothing before, between or after them. The windows leave 20 ms
+   * and more on every side, so a sound 40 ms off its place fails one of them.
+   */
+  const holds = (x: Float32Array, at: number[], what: string) => {
+    const starts = at.filter((t) => t >= 0).sort((a, b) => a - b);
+    let from = 0;
+    for (const t of starts) {
+      if (t - 0.02 > from) expect(level(x, from, t - 0.02), `${what}: silence before ${t.toFixed(2)} s`).toBeLessThan(QUIET);
+      expect(level(x, t + 0.02, t + 0.08), `${what}: the sound at ${t.toFixed(2)} s`).toBeGreaterThan(LOUD);
+      from = t + 0.14;
+    }
+    if (x.length / 48000 > from) expect(level(x, from, x.length / 48000), `${what}: silence to the end`).toBeLessThan(QUIET);
+  };
+  /** A timeline whose one word plays the kit's click, over that video. */
+  const saidOver = (video: string, durationMs: number): Timeline => {
+    const t = timeline([group(1, [word(340, { sound: 'click' })])], undefined);
+    return { ...t, style: { ...t.style, sfx: kit }, video: { ...t.video, path: video, durationMs } };
+  };
 
   it('without a voice: every sound present, the right length, faded at the cut, on every run', () => {
     // A short click, the click again, then a tone still ringing when the two-second clip ends:
@@ -392,7 +507,6 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
     // The silence that pads such a voice carries no timestamp unless the mix stamps it, and the
     // clip then came out more than twice too long.
     const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
-    const bytes = (x: Float32Array) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
     const alone = mixed(sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null })!);
     expect(alone.length).toBe(96000);
     const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
@@ -405,76 +519,18 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
     }
   }, 30000);
 
-  // The picture's clock is the file's: a voice track can start after the file does, or skip a
-  // stretch of its timestamps. amix lines its inputs up sample for sample from their first frame,
-  // whatever their timestamps say, so such a voice has to be put in place before the mix.
-  it('puts a voice that starts after the picture where the file has it, under sounds that keep their times', () => {
-    // The voice track starts 0.3 s into the file and says its tone 0.5 s in: 0.8 s on the file's clock.
-    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'click', atMs: 1500, gain: 0.5 }];
-    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
-    for (let run = 0; run < 4; run++) {
-      const x = mixed(m, ['-i', lateVoice]);
-      expect(x.length, `run ${run}: length`).toBe(96000);
-      expect(level(x, 0.12, 0.18), `run ${run}: the first click at 0.1 s`).toBeGreaterThan(LOUD);
-      expect(level(x, 0.5, 0.6), `run ${run}: no voice where the track alone would put it`).toBeLessThan(0.001);
-      expect(level(x, 0.82, 0.88), `run ${run}: the voice at 0.8 s`).toBeGreaterThan(LOUD);
-      expect(level(x, 1.52, 1.58), `run ${run}: the second click at 1.5 s`).toBeGreaterThan(LOUD);
-    }
-    // And the sound starts with the clip: as a burn writes it, its first timestamp is zero.
-    const first = execFileSync('ffmpeg', ['-v', 'error', '-i', lateVoice, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', '-t', '2', '-f', 'framecrc', '-'],
-      { maxBuffer: 1 << 25, timeout: STUCK_MS }).toString().split('\n').find((l) => /^\d/.test(l))!;
-    expect(first.split(',')[2]!.trim(), 'first timestamp').toBe('0');
-  }, 30000);
-
-  it('keeps a hole in the voice as silence: what follows it stays in place, and so do the sounds', () => {
-    // The voice says its tone at 0.2 s and at 1.8 s, and its track skips from 0.51 s to 1.51 s.
-    // Read sample after sample, the second tone came a second early and the clip ended at half its length.
-    const cues = [{ kind: 'click', atMs: 700, gain: 0.5 }, { kind: 'click', atMs: 1300, gain: 0.5 }];
-    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
-    for (let run = 0; run < 4; run++) {
-      const x = mixed(m, ['-i', holedVoice]);
-      expect(x.length, `run ${run}: length`).toBe(96000);
-      expect(level(x, 0.22, 0.28), `run ${run}: the voice before the hole`).toBeGreaterThan(LOUD);
-      expect(level(x, 0.72, 0.78), `run ${run}: a click inside the hole`).toBeGreaterThan(LOUD);
-      expect(level(x, 0.85, 1.25), `run ${run}: silence in the hole`).toBeLessThan(0.001);
-      expect(level(x, 1.32, 1.38), `run ${run}: the second click`).toBeGreaterThan(LOUD);
-      expect(level(x, 1.82, 1.88), `run ${run}: the voice after the hole`).toBeGreaterThan(LOUD);
+  it('mixes a voice that is in place as it comes, at the mix\'s rate, at another one, and after a seek', () => {
+    const cues = [{ kind: 'click', atMs: 600, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+    // The voice is on from 0 s to 0.17 s of its file, and from 0.67 s to 0.83 s.
+    for (const [what, fromMs, before, spoken] of [['48 kHz', 0, ['-i', said], 0.02], ['44.1 kHz', 0, ['-i', said44], 0.02],
+      ['a seek into 44.1 kHz', 500, ['-ss', '0.5', '-i', said44], 0.2]] as const) {
+      const m = sfxMix(cues, files, { fromMs, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
+      const x = mixed(m, [...before]);
+      expect(x.length, `${what}: length`).toBe(96000);
+      expect(level(x, spoken, spoken + 0.06), `${what}: the voice is in the mix`).toBeGreaterThan(LOUD); // measured 0.28
     }
   }, 30000);
 
-  it('treats a voice that starts after the clip has ended as no voice at all', () => {
-    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
-    const bytes = (x: Float32Array) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
-    const alone = mixed(sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null })!);
-    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
-    for (let run = 0; run < 4; run++) {
-      const x = mixed(m, ['-i', farVoice]);
-      expect(x.length, `run ${run}: length`).toBe(96000);
-      expect(bytes(x).equals(bytes(alone)), `run ${run}: the same sound as without a voice`).toBe(true);
-    }
-  }, 30000);
-
-  it('leaves a voice that is in place untouched, sample for sample', () => {
-    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
-    const bytes = (x: Float32Array) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
-    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
-    // Timestamps rounded to a millisecond wobble by a few samples: that is not a hole.
-    const plain = mixed(m, ['-i', said]);
-    expect(level(plain, 0.02, 0.15), 'the voice is in the mix').toBeGreaterThan(LOUD);
-    expect(bytes(mixed(m, ['-i', saidRounded])).equals(bytes(plain)), 'rounded timestamps').toBe(true);
-    // A burn that starts partway in, from audio at another sample rate: the same bytes as a mix
-    // that does not put the voice on the clock at all. (Converted after the cut a seek makes,
-    // which is where a filter placed before the format would do it, the voice lands a fraction
-    // of a sample off and every byte differs.)
-    const from = sfxMix(cues, files, { fromMs: 500, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
-    const before = { ...from, graph: from.graph.replace(`${ON_FILE_CLOCK},`, '') };
-    expect(before.graph).not.toBe(from.graph);
-    const seek = ['-ss', '0.5', '-i', said44];
-    const untouched = mixed(before, seek);
-    expect(untouched.length).toBe(96000);
-    expect(level(untouched, 0.2, 0.3), 'the voice is in the mix').toBeGreaterThan(LOUD); // it speaks from 0.67 s to 0.83 s of its file
-    expect(bytes(mixed(from, seek)).equals(bytes(untouched)), 'a seek into 44.1 kHz audio').toBe(true);
-  }, 30000);
 
   it('counts samples exactly: no clip comes out a sample long or a few milliseconds short', () => {
     // Sample counts such as 48048 were stamped one low by a rebuilt clock, and the limiter then
@@ -486,17 +542,364 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
     expect(mixed(long).length).toBe(1920000);
   }, 30000);
 
-  it('gives every mix a first input that outlasts the clip', () => {
-    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
-    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
-    expect(m.graph).toMatch(/anullsrc=[^;]*atrim=duration=18\.000\[clock\]/); // the clip plus the longest tail
-    expect(m.graph).toContain('[clock][s0_0d][s1_0d]amix=inputs=3:normalize=0:duration=longest,afade=t=out');
-    // The voice is put on the file's clock, the one the sounds are timed on: after its format,
-    // so that ffmpeg converts the sample rate where it did before, ahead of the cut a seek makes.
-    // Then it is padded past the cut, and padding that came without a timestamp is stamped.
-    const voice = `[0:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,${ON_FILE_CLOCK},apad=whole_dur=3.000,asetpts='if(isnan(PTS),round(N/SR/TB),PTS)'[voice];`;
-    expect(m.graph.startsWith(voice)).toBe(true);
-    expect(m.graph.slice(voice.length)).not.toContain('asetpts='); // no clock is rebuilt for the sounds or the mix
+  it('plays the voice at the level it is given, whichever way it is read, and the sounds as they were', () => {
+    // The voice is on from 0 s to 0.17 s and off from 0.5 s to 0.67 s, where the click plays.
+    const cues = [{ kind: 'click', atMs: 550, gain: 0.5 }];
+    // Read as it comes, and read whole, as a voice whose timestamps cannot be trusted is.
+    const ways: Array<[string, Clock]> = [['as it comes', {}], ['read whole', { clock: { silences: [], unsteady: true, source: said } }]];
+    for (const [what, clock] of ways) {
+      const at = (voiceDb: number) => {
+        const x = mixed(sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0', voiceDb, ...clock })!, ['-i', said]);
+        expect(x.length, `${what}, ${voiceDb} dB: length`).toBe(96000);
+        return { voice: level(x, 0.02, 0.15), click: level(x, 0.57, 0.63) };
+      };
+      const [asItIs, lower, higher] = [at(0), at(-6), at(3)];
+      expect(asItIs.voice, `${what}: the voice is in the mix`).toBeGreaterThan(LOUD); // measured 0.28
+      expect(asItIs.click, `${what}: the click is in the mix`).toBeGreaterThan(LOUD);
+      // 6 dB down is half, 3 dB up is 1.41 times (measured 0.501 and 1.413).
+      expect(lower.voice / asItIs.voice, `${what}: 6 dB down`).toBeGreaterThan(0.45);
+      expect(lower.voice / asItIs.voice, `${what}: 6 dB down`).toBeLessThan(0.55);
+      expect(higher.voice / asItIs.voice, `${what}: 3 dB up`).toBeGreaterThan(1.3);
+      expect(higher.voice / asItIs.voice, `${what}: 3 dB up`).toBeLessThan(1.5);
+      for (const other of [lower, higher]) {
+        expect(other.click / asItIs.click, `${what}: the click keeps its level`).toBeGreaterThan(0.95); // measured 1
+        expect(other.click / asItIs.click, `${what}: the click keeps its level`).toBeLessThan(1.05);
+      }
+    }
+  }, 30000);
+
+  it('hands the mix no clock for a voice that is in place, and still measures its level', async () => {
+    // A timeline that counts from the picture, over audio that needs nothing.
+    const prepared = await prepareSound('ffmpeg', { ...saidOver(said, 3000), clock: 'picture' }, true);
+    expect(prepared).not.toHaveProperty('clock');
+    expect(prepared.cues).toMatchObject([{ kind: 'click' }]);
+    expect(prepared.voiceDb).toBeLessThan(-0.6); // measured -1.1: this voice is a little over the target
+    expect(prepared.voiceDb).toBeGreaterThan(-1.6);
+  }, 30000);
+
+  // A burn starts at the picture's first frame, and the sounds are timed from it. A voice track
+  // can start after it, or leave a stretch out. amix lines its inputs up sample for sample from
+  // their first frame, whatever their timestamps say, so such a voice gets its silences first.
+  describe.skipIf(!canPicture)('under a voice that is out of step with the picture', () => {
+    let lateVoice = '';
+    let holedVoice = '';
+    let farVoice = '';
+    let loudLate = '';
+    let lowRate = '';
+    let loudLateLow = '';
+    let ticks = '';
+    beforeAll(() => {
+      // A picture with a voice beside it: a 200 Hz tone a tenth of a second long at each of `said`
+      // (seconds into the voice track). `late` starts the track that long after the picture, and
+      // `hole` leaves a stretch out of it, timestamps included.
+      const talk = (name: string, o: { said: number[]; voiceS: number; late?: number; pictureS?: number; hole?: [number, number]; rate?: number }) => {
+        const tones = o.said.map((at) => `between(t,${at},${at + 0.1})`).join('+');
+        const cut = o.hole ? `,aselect='not(between(t,${o.hole[0]},${o.hole[1]}))'` : '';
+        execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=s=16x16:r=25:d=${o.pictureS ?? 4}`,
+          ...(o.late ? ['-itsoffset', String(o.late)] : []), '-f', 'lavfi', '-i', `aevalsrc='0.5*sin(2*PI*200*t)*(${tones})':s=${o.rate ?? 48000}:d=${o.voiceS}${cut}`,
+          '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-ac', '2', join(dir, name)], { timeout: STUCK_MS });
+        return join(dir, name);
+      };
+      lateVoice = talk('late.mkv', { said: [0.5, 1.2], voiceS: 1.5, late: 0.3 });
+      holedVoice = talk('hole.mkv', { said: [0.2, 1.8, 2.6], voiceS: 3, hole: [0.5, 1.5] });
+      farVoice = talk('far.mkv', { said: [0.5], voiceS: 1.5, late: 3, pictureS: 5 });
+      // Both at once, in a track at 22.05 kHz: 0.3 s late, and 0.51 s to 1.51 s left out.
+      lowRate = talk('low.mkv', { said: [0.2, 1.8, 2.6], voiceS: 3, late: 0.3, hole: [0.5, 1.5], rate: 22050 });
+      // Loud for one second only, from 1 s to 2 s of a track that starts 3 s after the picture.
+      const loud = (name: string, rate: number) => {
+        execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=6', '-itsoffset', '3',
+          '-f', 'lavfi', '-i', `aevalsrc='0.4*sin(2*PI*200*t)*between(t,1,2)':s=${rate}:d=3`, '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-ac', '2', join(dir, name)], { timeout: STUCK_MS });
+        return join(dir, name);
+      };
+      loudLate = loud('loud-late.mkv', 48000);
+      loudLateLow = loud('loud-late-low.mkv', 22050);
+      // A sound folder that holds the caption tick alone.
+      ticks = join(dir, 'ticks');
+      mkdirSync(ticks);
+      make(join('ticks', 'text.wav'), 'sine=f=1000:d=0.1');
+    }, 30000);
+
+    it('puts a voice that starts after the picture where the picture has it, under sounds that keep their times', async () => {
+      // The track starts 0.3 s after the picture and says its tones 0.5 s and 1.2 s in: 0.8 s and
+      // 1.5 s from the picture's first frame. Read as it comes they would sit at 0.5 s and 1.2 s.
+      const clock = await clockFor(lateVoice);
+      expect(clock).toEqual({ clock: { silences: [{ before: 0, samples: 4800 }], unsteady: false, source: lateVoice } });
+      const o = { durMs: 2000, ...clock };
+      for (const [shape, x] of [['a preview', preview(lateVoice, cueList, o)], ['a burn', burn(lateVoice, cueList, o)]] as const) {
+        expect(x.length, `${shape}: length`).toBe(96000);
+        holds(x, [0.8, 1.1, 1.5, 1.75], shape);
+      }
+    }, 30000);
+
+    it('keeps such a voice there from a start time before it begins, exactly as it begins, and after', async () => {
+      const clock = await clockFor(lateVoice);
+      for (const fromMs of [200, 300, 500]) {
+        const x = burn(lateVoice, cueList, { fromMs, durMs: 2000, ...clock });
+        expect(x.length, `from ${fromMs} ms: length`).toBe(96000);
+        holds(x, [0.8, 1.1, 1.5, 1.75].map((t) => t - fromMs / 1000), `from ${fromMs} ms`);
+      }
+    }, 30000);
+
+    // The voice says its tone at 0.2 s, 1.8 s and 2.6 s, and its track skips from 0.51 s to
+    // 1.51 s. Read sample after sample, what follows the hole came a second early.
+    const aroundTheHole = [{ kind: 'click', atMs: 1000, gain: 0.5 }, { kind: 'click', atMs: 2300, gain: 0.5 }];
+
+    it('keeps a hole in the voice as silence: what follows it stays in place, and so do the sounds', async () => {
+      const clock = await clockFor(holedVoice);
+      expect(clock.clock?.unsteady).toBe(false);
+      expect(clock.clock?.silences).toHaveLength(1);
+      // One second of silence half a second in, by the frames left out (measured: 1.003 s before 0.511 s).
+      const hole = clock.clock!.silences[0]!;
+      expect(hole.before / 16000).toBeGreaterThan(0.48);
+      expect(hole.before / 16000).toBeLessThan(0.54);
+      expect(hole.samples / 16000).toBeGreaterThan(0.97);
+      expect(hole.samples / 16000).toBeLessThan(1.03);
+      const o = { durMs: 3000, ...clock };
+      for (const [shape, x] of [['a preview', preview(holedVoice, aroundTheHole, o)], ['a burn', burn(holedVoice, aroundTheHole, o)]] as const) {
+        expect(x.length, `${shape}: length`).toBe(144000);
+        holds(x, [0.2, 1.0, 1.8, 2.3, 2.6], shape); // the first click sounds inside the hole
+      }
+    }, 30000);
+
+    it('keeps the hole from a start time before it, inside it and after it', async () => {
+      const clock = await clockFor(holedVoice);
+      for (const fromMs of [300, 1000, 1700]) {
+        const x = burn(holedVoice, aroundTheHole, { fromMs, durMs: 3000 - fromMs, ...clock });
+        expect(x.length, `from ${fromMs} ms: length`).toBe((3000 - fromMs) * 48);
+        holds(x, [0.2, 1.0, 1.8, 2.3, 2.6].map((t) => t - fromMs / 1000), `from ${fromMs} ms`);
+      }
+    }, 30000);
+
+    it('puts a voice at another sample rate in step the same way: its silences are counted at the mix\'s rate', async () => {
+      // At 22.05 kHz the voice says its tone 0.2 s, 1.8 s and 2.6 s in: 0.5 s, 2.1 s and 2.9 s from
+      // the picture's first frame. With the silences put in before the track is brought to the
+      // mix's rate, they came out at 0.41 s, 0.68 s and 2.07 s (measured).
+      const clock = await clockFor(lowRate);
+      expect(clock.clock?.unsteady).toBe(false);
+      expect(clock.clock?.silences).toHaveLength(2);
+      expect(clock.clock?.silences[0]).toEqual({ before: 0, samples: 4800 });
+      const cues = [{ kind: 'click', atMs: 1200, gain: 0.5 }, { kind: 'click', atMs: 2500, gain: 0.5 }];
+      const sounding = [0.5, 1.2, 2.1, 2.5, 2.9]; // the first click sounds inside the hole
+      const o = { durMs: 3500, ...clock };
+      for (const [shape, x] of [['a preview', preview(lowRate, cues, o)], ['a burn', burn(lowRate, cues, o)]] as const) {
+        expect(x.length, `${shape}: length`).toBe(168000);
+        holds(x, sounding, shape);
+      }
+      // And from a start time inside the hole, read from the input no seek has touched.
+      const from = burn(lowRate, cues, { fromMs: 1000, durMs: 2500, ...clock });
+      expect(from.length, 'from 1000 ms: length').toBe(120000);
+      holds(from, sounding.map((t) => t - 1), 'from 1000 ms');
+    }, 30000);
+
+    it('treats a voice that starts after the clip has ended as no voice at all', async () => {
+      // Three seconds late, under a clip of the first two.
+      const cues = [{ kind: 'click', atMs: 600, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+      const clock = await clockFor(farVoice);
+      expect(clock).toEqual({ clock: { silences: [{ before: 0, samples: 48000 }], unsteady: false, source: farVoice } });
+      const alone = mixed(sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null })!);
+      expect(alone.length).toBe(96000);
+      expect(level(alone, 1.2, 1.8), 'the tone is in the mix').toBeGreaterThan(LOUD);
+      const o = { durMs: 2000, ...clock };
+      for (const [shape, x] of [['a preview', preview(farVoice, cues, o)], ['a burn', burn(farVoice, cues, o)]] as const) {
+        expect(x.length, `${shape}: length`).toBe(96000);
+        expect(bytes(x).equals(bytes(alone)), `${shape}: the same sound as without a voice`).toBe(true);
+      }
+    }, 30000);
+
+    it('does the same from a start time, for a clip that ends before the voice starts', async () => {
+      const cues = [{ kind: 'click', atMs: 600, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+      const clock = await clockFor(farVoice);
+      const alone = mixed(sfxMix(cues, files, { fromMs: 500, durMs: 2000, firstInput: 0, voice: null })!);
+      expect(level(alone, 0.7, 1.3), 'the tone is in the mix').toBeGreaterThan(LOUD);
+      const x = burn(farVoice, cues, { fromMs: 500, durMs: 2000, ...clock });
+      expect(x.length).toBe(96000);
+      expect(bytes(x).equals(bytes(alone)), 'the same sound as without a voice').toBe(true);
+    }, 30000);
+
+    it('lists the loudness of a late voice by the picture\'s time once its silences are in', async () => {
+      // A word's level is looked up by its time. The series has a value every tenth of a second,
+      // each over the 0.4 s before it (measured: -12 where the voice is, -120 and less where it is not).
+      const at = (series: number[], fromS: number, toS: number) => series.slice(Math.round(fromS * 10), Math.round(toS * 10));
+      const [voiced, silent] = [-20, -70];
+      // At the mix's rate and at another: the silences go in once the track is at the mix's rate.
+      // Put in before, the track at 22.05 kHz was listed loud from 3.4 s, and a second short (measured).
+      for (const [rate, file] of [['48 kHz', loudLate], ['22.05 kHz', loudLateLow]] as const) {
+        const { silences } = await soundClock(file);
+        expect(silences, rate).toEqual([{ before: 0, samples: 48000 }]);
+        const inStep = await measureSource('ffmpeg', file, silences);
+        const asItComes = await measureSource('ffmpeg', file);
+        // Six seconds of values and three (measured 54 and 24): an empty stretch would pass the checks below.
+        expect(inStep.momentary.length, `${rate}: the whole track is listed`).toBeGreaterThan(50);
+        expect(asItComes.momentary.length, `${rate}: read as it comes, three seconds shorter`).toBeLessThan(inStep.momentary.length - 25);
+        expect(asItComes.momentary.length, `${rate}: read as it comes, three seconds`).toBeGreaterThan(20);
+        expect(Math.min(...at(inStep.momentary, 4.4, 4.9)), `${rate}: the voice from 4 s to 5 s`).toBeGreaterThan(voiced);
+        expect(Math.max(...at(inStep.momentary, 0.5, 3.9)), `${rate}: nothing before it`).toBeLessThan(silent);
+        expect(Math.min(...at(asItComes.momentary, 1.4, 1.9)), `${rate}: read as it comes, from 1 s to 2 s`).toBeGreaterThan(voiced);
+        // The level the whole voice is brought to is the same either way: silence does not count in it.
+        expect(asItComes.voiceDb, rate).toBeLessThan(-1); // measured -2.9
+        expect(asItComes.voiceDb, rate).toBeGreaterThan(-6);
+        expect(Math.abs(inStep.voiceDb - asItComes.voiceDb), `${rate}: the same level in step`).toBeLessThan(0.3); // measured 0
+      }
+    }, 30000);
+
+    it('scores the words said under a late voice, not those in the silence before it', async () => {
+      // One word in the three seconds before the voice starts, one under its loud second.
+      const t = timeline([group(1, [word(1400, { tier: 'normal' })]), group(2, [word(4400, { tier: 'normal' })])], undefined);
+      const saved: Timeline = { ...t, style: { ...t.style, sfx: ticks }, video: { ...t.video, path: loudLate, durationMs: 6000 } };
+      const scored = async (edit: Timeline) => {
+        const prepared = await prepareSound('ffmpeg', edit, true);
+        return { words: prepared.cues.map((c) => Math.round(c.atMs / 1000)), voiceDb: prepared.voiceDb };
+      };
+      const inStep = await scored({ ...saved, clock: 'picture' });
+      expect(inStep.words).toEqual([4]);
+      // With the loudness listed as the track comes, loud from 1 s to 2 s, the first word is scored too.
+      const asSaved = await scored(saved);
+      expect(asSaved.words).toEqual([1, 4]);
+      // The level the voice is brought to is handed on either way (measured -2.9 in both).
+      for (const [what, p] of [['in step', inStep], ['as saved', asSaved]] as const) {
+        expect(p.voiceDb, what).toBeLessThan(-1);
+        expect(p.voiceDb, what).toBeGreaterThan(-6);
+      }
+    }, 30000);
+
+    it('asks for the voice to be put in step only when the timeline counts from the picture', async () => {
+      const saved = saidOver(lateVoice, 2000);
+      const onPicture = await prepareSound('ffmpeg', { ...saved, clock: 'picture' }, true);
+      expect(onPicture.clock).toEqual({ silences: [{ before: 0, samples: 4800 }], unsteady: false, source: lateVoice });
+      // A timeline saved before timelines said what their times count from: its times count the
+      // track's samples, and its voice is read that way still.
+      const asSaved = await prepareSound('ffmpeg', saved, true);
+      expect(asSaved).not.toHaveProperty('clock');
+      expect(asSaved.cues).toMatchObject([{ kind: 'click' }]);
+      expect(asSaved.cues).toEqual(onPicture.cues);
+      const mixOf = (p: typeof asSaved) => {
+        const { files: sounds, cues, ...balance } = p;
+        const o = { ...balance, fromMs: 0, durMs: 2000 };
+        const click = soundPlays(cues, sounds, o)[0]!.startMs / 1000; // measured 0.22 s: the click peaks on its word
+        return { click, x: mixed(sfxMix(cues, sounds, { ...o, firstInput: 1, voice: '0:a:0' })!, ['-i', lateVoice]) };
+      };
+      const stepped = mixOf(onPicture);
+      expect(stepped.x.length).toBe(96000);
+      holds(stepped.x, [stepped.click, 0.8, 1.5], 'counted from the picture');
+      const asItComes = mixOf(asSaved);
+      expect(asItComes.x.length).toBe(96000);
+      holds(asItComes.x, [asItComes.click, 0.5, 1.2], 'as saved: where the track alone has its voice');
+      // No voice to read, no clock to ask for.
+      expect(await prepareSound('ffmpeg', { ...saved, clock: 'picture' }, false)).not.toHaveProperty('clock');
+    }, 30000);
+  });
+
+  describe.skipIf(!canRestamp)('under a voice with one stray timestamp', () => {
+    let strayVoice = '';
+    const cues = [{ kind: 'click', atMs: 1700, gain: 0.5 }, { kind: 'click', atMs: 2300, gain: 0.5 }];
+    beforeAll(() => {
+      // Three seconds of voice with its tone at 0.5 s, 2 s and 2.6 s. The packets from 1 s to
+      // 1.53 s are stamped 1.5 s and on, a millisecond apart: one timestamp half a second ahead,
+      // then a stall until the samples have caught up. From 1.536 s every stamp is true again.
+      const stray = 'if(between(TS*TB,1,1.53),(1.5+floor((TS*TB-1)*46.875)*0.001)/TB,TS)';
+      strayVoice = join(dir, 'stray.mkv');
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=4', '-f', 'lavfi', '-i',
+        "aevalsrc='0.5*sin(2*PI*200*t)*(between(t,0.5,0.6)+between(t,2,2.1)+between(t,2.6,2.7))':s=48000:d=3",
+        '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-ac', '2', '-bsf:a', `setts=ts='${stray}'`, strayVoice], { timeout: STUCK_MS });
+    }, 30000);
+
+    it('leaves the voice in place: a skip the next timestamps take back is no hole', async () => {
+      // Taken for a hole, the skip put half a second of silence in for good: the tone of 2 s at 2.5 s.
+      const clock = await clockFor(strayVoice);
+      expect(clock).toEqual({ clock: { silences: [], unsteady: true, source: strayVoice } });
+      const o = { durMs: 3000, ...clock };
+      for (const [shape, x] of [['a preview', preview(strayVoice, cues, o)], ['a burn', burn(strayVoice, cues, o)]] as const) {
+        expect(x.length, `${shape}: length`).toBe(144000);
+        holds(x, [0.5, 1.7, 2.0, 2.3, 2.6], shape);
+      }
+      // prepareSound hands the mix that clock, though it holds no silence.
+      const prepared = await prepareSound('ffmpeg', { ...saidOver(strayVoice, 3000), clock: 'picture' }, true);
+      expect(prepared.clock).toEqual(clock.clock);
+    }, 30000);
+
+    it('keeps it in place from a start time inside the stretch the stray timestamp covers', async () => {
+      // A seek goes by the timestamps, and these say 1.5 s for what is said from 1 s on: read after
+      // a seek to 1.2 s the voice came 0.2 s late and the clip 0.29 s short (72432 samples for 86400).
+      const clock = await clockFor(strayVoice);
+      for (const fromMs of [1200, 1400]) {
+        const x = burn(strayVoice, cues, { fromMs, durMs: 3000 - fromMs, ...clock });
+        expect(x.length, `from ${fromMs} ms: length`).toBe((3000 - fromMs) * 48);
+        holds(x, [0.5, 1.7, 2.0, 2.3, 2.6].map((t) => t - fromMs / 1000), `from ${fromMs} ms`);
+      }
+    }, 30000);
+  });
+
+  describe.skipIf(!canTs)('under a voice in MPEG-TS', () => {
+    let changing = '';
+    let lateTs = '';
+    beforeAll(() => {
+      // Two seconds of stereo at 48 kHz, then two of mono at 44.1 kHz, in one stream: ffmpeg builds
+      // its filters anew at the change. The voice says its tone 0.5 s and 1.5 s into each.
+      const part = (name: string, rate: number, channels: number) => {
+        execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `aevalsrc='0.5*sin(2*PI*200*t)*(between(t,0.5,0.6)+between(t,1.5,1.6))':s=${rate}:d=2`,
+          '-ac', String(channels), '-c:a', 'aac', '-f', 'mpegts', join(dir, name)], { timeout: STUCK_MS });
+        return readFileSync(join(dir, name));
+      };
+      changing = join(dir, 'changing.ts');
+      writeFileSync(changing, Buffer.concat([part('one.ts', 48000, 2), part('two.ts', 44100, 1)]));
+      // Three seconds of picture, and a voice that starts half a second after it with its tone
+      // 0.5 s and 1.5 s in: 1 s and 2 s from the picture's first frame.
+      lateTs = join(dir, 'late.ts');
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=3', '-itsoffset', '0.5', '-f', 'lavfi', '-i',
+        "aevalsrc='0.5*sin(2*PI*200*t)*(between(t,0.5,0.6)+between(t,1.5,1.6))':s=48000:d=2", '-c:v', 'mpeg2video', '-c:a', 'aac', '-ac', '2', '-f', 'mpegts', lateTs], { timeout: STUCK_MS });
+    }, 30000);
+
+    it('keeps a voice that changes format partway in place after the change', async () => {
+      // Put in step by a filter that fills up to each first timestamp, this voice was silent from
+      // the change on and came back two seconds late. It needs nothing: no clock option.
+      expect(await clockFor(changing)).toEqual({});
+      const m = sfxMix([{ kind: 'click', atMs: 1000, gain: 0.5 }], files, { fromMs: 0, durMs: 4000, firstInput: 1, voice: '0:a:0' })!;
+      // Its samples are counted on from each first frame's own timestamp: counted from zero again
+      // at the change, the timestamps fell back two seconds and ffmpeg said so 87 times.
+      const run = spawnSync('ffmpeg', ['-v', 'error', '-i', changing, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', ...PCM, '-'], { maxBuffer: 1 << 25, timeout: STUCK_MS });
+      expect(run.status).toBe(0);
+      expect(run.stderr.toString(), 'no timestamp falls back').not.toMatch(/monoton/i);
+      const cut = mixed(m, ['-i', changing], ['-t', '4']);
+      // The cut lands on four seconds (measured 571 samples over). With timestamps that fell back
+      // it found no four-second mark, and six seconds came through (289008 samples measured).
+      expect(Math.abs(cut.length - 192000), 'cut at four seconds: length').toBeLessThan(4800);
+      for (const [shape, x] of [['a preview', floats(run.stdout)], ['cut at four seconds', cut]] as const) {
+        // AAC in MPEG-TS plays a little after its timestamps: the tones measured from 0.52 s,
+        // 1.52 s, 2.54 s and 3.54 s, at 0.35.
+        for (const t of [0.55, 1.55, 2.57, 3.57]) expect(level(x, t, t + 0.05), `${shape}: the voice at ${t} s`).toBeGreaterThan(LOUD);
+        expect(level(x, 1.02, 1.08), `${shape}: the click before the change`).toBeGreaterThan(LOUD);
+        // Not pushed late: nothing between the tones after the change, nothing after the last.
+        expect(level(x, 2.2, 2.45), `${shape}: silence after the change`).toBeLessThan(QUIET);
+        expect(level(x, 2.75, 3.45), `${shape}: silence between its tones`).toBeLessThan(QUIET);
+        expect(level(x, 3.75, x.length / 48000), `${shape}: silence to the end`).toBeLessThan(QUIET);
+      }
+    }, 30000);
+
+    it('puts a voice that starts after the picture at the same time in a preview and in a burn: the picture\'s', async () => {
+      // MPEG-TS counts its time from the earliest track in use: read alone, as a preview reads
+      // it, the sound starts at zero, and beside the picture, as a burn reads it, 0.48 s in.
+      const clock = await clockFor(lateTs);
+      expect(clock.clock).toMatchObject({ unsteady: false, source: lateTs });
+      expect(clock.clock?.silences).toHaveLength(1);
+      const lead = clock.clock!.silences[0]!;
+      expect(lead.before).toBe(0);
+      expect(lead.samples / 16000).toBeGreaterThan(0.45); // measured 0.479: AAC starts a frame before its sound
+      expect(lead.samples / 16000).toBeLessThan(0.5);
+      const cues = [{ kind: 'click', atMs: 300, gain: 0.5 }, { kind: 'click', atMs: 1500, gain: 0.5 }];
+      const o = { durMs: 3000, ...clock };
+      const [heard, written] = [preview(lateTs, cues, o), burn(lateTs, cues, o)];
+      for (const [shape, x] of [['a preview', heard], ['a burn', written]] as const) {
+        expect(x.length, `${shape}: length`).toBe(144000);
+        holds(x, [0.3, 1.0, 1.5, 2.0], shape);
+      }
+      // To the millisecond: the first sample of the voice's first tone (measured 48005 in both).
+      const starts = (x: Float32Array) => x.findIndex((v, i) => i > 0.6 * 48000 && Math.abs(v) > 0.05);
+      expect(Math.abs(starts(heard) - starts(written))).toBeLessThanOrEqual(48);
+      // And from a start time after the voice has begun.
+      const from = burn(lateTs, cues, { fromMs: 700, durMs: 2000, ...clock });
+      expect(from.length, 'from 700 ms: length').toBe(96000);
+      holds(from, [0.3, 1.0, 1.5, 2.0].map((t) => t - 0.7), 'from 700 ms');
+    }, 30000);
   });
 });
 

@@ -37,16 +37,25 @@
   In the separate sound file written beside an overlay, and for a video with no audio track, the
   sounds after the first could be missing, on every run for some arrangements.
 - **A video whose sound starts after its picture, or leaves a stretch out** (a screen recording,
-  a clip cut out of a longer one). cinecap read such an audio track as if it began with the file
-  and ran on without a break. Captions came early by the delay, the sounds were out of step with
-  the picture, and the last of them could be missing. Words, captions, sounds and voice are now
-  all timed on the file's clock. Only silence is ever added: audio that is in place comes out
-  sample for sample as before, and a track whose timestamps drift is left whole. A transcript
-  cached by an earlier version is checked once, in a few seconds, and the video is heard again
-  only if its times were off by more than 50 ms. A timeline saved from such a video keeps its old
-  times until the video is captioned again.
-- A burn that starts partway into a Matroska file no longer comes out a few milliseconds short
-  of sound.
+  a clip cut out of a longer one). cinecap read such an audio track as if it began with the
+  picture and ran on without a break. Captions came early by the delay, the sounds were out of
+  step with the picture, and the last of them could be missing. Words, captions, sounds and
+  voice are now all timed from the picture's first frame. This holds in MP4, MOV, Matroska,
+  WebM, MPEG-TS and MPEG-PS.
+  - Only silence is ever added, and only where the file says there is none: before a late
+    start, and where the timestamps skip a tenth of a second or more and stay ahead. No sample
+    is dropped or stretched. Drifting or wobbling timestamps, and a stray one, change nothing.
+  - A voice that needs no silence is mixed exactly as before.
+  - A damaged file whose timestamps ask for silence past the end of the picture does not
+    get it.
+  - A transcript cached by an earlier version is checked on its first use, in a few seconds.
+    The video is heard again only if its times were off by more than 50 ms.
+  - A timeline saved by an earlier version keeps its old times, and its voice is mixed as
+    before. Caption the video again to put it in step.
+  - Not fixed: a video whose picture starts after its sound. A burn shows the picture from its
+    first frame, so the sound plays that much late (21 to 83 ms in 6 of 252 videos checked).
+- A stretch of audio with nothing recorded in it is no longer given to whisper.
+- A transcript cache folder that cannot be written no longer fails a run.
 
 ## 0.3.0 (2026-12-22)
 

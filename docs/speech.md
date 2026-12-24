@@ -20,13 +20,38 @@ per word. Public API (`src/speech/index.ts`):
 ### Pipeline
 
 1. **Audio**: `ffmpeg -vn -map 0:a:0 -ac 1 -ar 16000 -c:a pcm_s16le` into a temp dir (deleted afterwards).
-   The same command lists where the file's clock has each frame (`-f framecrc`), and the samples
-   are put on that clock, the one the picture is on, so a word's time is the time of the picture
-   it is said under. Only silence is added: before a track that starts after its file (a screen
-   recording, a clip cut out of a longer one), and where the track's timestamps skip a tenth of a
-   second or more. Timestamps that drift against the samples, wobble or fall back change nothing,
-   and no sample is dropped or stretched (`core/audio.ts`; the sound mix reads the voice by the
-   same rule).
+   The same command lists each frame's timestamp (`-f framecrc`), and from that listing
+   `core/audio.ts` decides, once, where the track needs silence to be in step with the picture,
+   so a word's time is the time of the picture it is said under. A burn starts at the picture's
+   first frame, and that is where times count from.
+   - Silence goes in before a track that starts after the picture (a screen recording, a clip
+     cut out of a longer one), and where the track's timestamps skip ahead by a tenth of a second
+     or more and stay ahead for the next second. What follows a hole lands on its own timestamp.
+   - Nothing else is done. No sample is dropped or stretched. Timestamps that drift against the
+     samples, wobble, step back, or carry one stray value that the next ones take back add
+     nothing. Neither does a skip with under a tenth of a second of track after it.
+   - A silence that would run more than a second past the end of the picture is not put in,
+     and nothing after it is looked at: one flipped bit in a file can ask for an hour of it. The
+     picture's length is its own where the file says it (MP4, MOV, MPEG-TS, a Matroska tag) and
+     the file's where it does not (NUT). More than three hours of silence, or more than 2,000
+     holes, and the track is read as it came.
+   - Where the sound starts against the picture is read with both tracks in use, as a burn reads
+     them. MPEG-TS, MPEG-PS and Ogg count time from the earliest track in use, so their sound
+     read alone would always seem to start at zero.
+   - Not covered: a picture that starts after its file does (6 of 252 real videos checked, by
+     21 to 83 ms). A burn shows the picture from its first frame, so sound that comes before it
+     plays that much late, as it always has.
+   - Not covered: frames stamped shorter than the samples they hold (edit points inside a
+     track). Honouring those would mean cutting samples, and the rule never does: read sample
+     after sample, the words run late by what they add up to (0.31 s by the end of the one real
+     video of 252 that has them).
+   - The sound mix and the voice's loudness over time take the same silences (`soundClock`), so
+     words, captions, sounds and voice cannot disagree. A voice that needs none is mixed exactly
+     as before. A transcript made this way says `"clock": "picture"`, and the timeline carries
+     it; a transcript or timeline without it (an SRT, a file from an earlier version) is taken
+     as counted from the track's first sample and its voice is mixed as it comes.
+   - A piece of audio with nothing recorded in it (digital silence: a stretch the track leaves
+     out, a muted take) is not given to whisper.
 2. **Model**: `ggml-<name>.bin` from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/`
    into `~/.cache/cinecap/models` (override with `cacheDir` or `$CINECAP_CACHE_DIR`). Streamed to a
    `.part` file with progress on stderr, size-checked against `content-length`, then renamed into
@@ -58,10 +83,13 @@ per word. Public API (`src/speech/index.ts`):
 5. **Cache**: `~/.cache/cinecap/transcripts/<key>.json`, key = sha256(size + first 4 MB + last 4 MB of the
    file + model + language + vocab prompt + `PIPELINE_VERSION`). --fix never touches the
    cache: fixes are applied to the cached result on every run, so changing them is instant. Bump `PIPELINE_VERSION` whenever flags or
-   post-processing change. An entry records the clock its times are on (`"clock": "file"`). One
-   from before that was recorded counts from the first audio sample: on its first use the audio's
-   timestamps are read once (a few seconds for an hour of audio), and the entry is kept unless
-   the file's clock would move its times by more than 50 ms, in which case the video is heard again.
+   post-processing change. A cached transcript says what its times count from
+   (`"clock": "picture"`). One from before transcripts said so counts from the first audio
+   sample: on its first use the audio's timestamps are read (a few seconds for an hour of
+   audio), and the entry is kept and marked unless being in step with the picture would move its
+   times by more than 50 ms, in which case the video is heard again. If that check cannot run
+   (no ffmpeg), the entry is used as it was and checked the next time. A cache folder that
+   cannot be written does not fail a run.
 
 ### whisper-cli flags and why
 

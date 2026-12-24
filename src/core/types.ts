@@ -33,6 +33,13 @@ export interface Transcript {
   words: Word[];
   /** Where it came from: "whisper.cpp", "srt", "vtt", "json". */
   source: string;
+  /**
+   * What the times are counted from. "picture": the picture's first frame, as cinecap's own
+   * transcripts are (see core/audio.ts). Absent: unknown, and taken as counted from the first
+   * sample of the audio track, which is the same thing unless the track starts after the picture
+   * or leaves a stretch out.
+   */
+  clock?: 'picture';
   /** Free-form run diagnostics (model, timing corrections…). Optional, travels with saved transcripts. */
   meta?: Record<string, unknown>;
 }
@@ -466,6 +473,8 @@ export interface Timeline {
   sideLight?: 'left' | 'right';
   /** Spoken language of the captions ("en", "fr"). Optional. */
   language?: string;
+  /** What the times are counted from: the transcript's `clock`. The sound mix places the voice by it. */
+  clock?: 'picture';
   /** Person mattes for depth, when any word may go behind the speaker. Optional. */
   mattes?: MatteRef;
   /** What placement kept clear of (diagnostics only; the renderer ignores it). Optional. */

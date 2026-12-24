@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ON_FILE_CLOCK } from '../core/audio.js';
+import { placed, soundClock, type Silence, type SoundClock } from '../core/audio.js';
 import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
 import { arrangeSound, soundGroups, type SourceLevels } from './sound-director.js';
@@ -350,11 +350,13 @@ const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=ster
 const TARGET_LUFS = -16;
 
 /** One static adjustment preserves phrasing. Meter the same stereo downmix as the encoder.
- * This is the full source track, including any music already in it. */
-export async function measureSource(ffmpeg: string, path: string): Promise<SourceLevels> {
+ * This is the full source track, including any music already in it. `silences` put the track in
+ * step with the picture first: a word's loudness is looked up by its time. */
+export async function measureSource(ffmpeg: string, path: string, silences: Silence[] = []): Promise<SourceLevels> {
   // Analyze the whole track so a --from preview makes the same choices as a full render.
   const args = ['-hide_banner', '-nostats', '-i', path, '-map', '0:a:0', '-af',
-    STEREO + ',ebur128=metadata=1:framelog=verbose,ametadata=mode=print:key=lavfi.r128.M:file=-', '-f', 'null', '-'];
+    STEREO + (silences.length ? ',' + placed(silences, 48000) : '') +
+    ',ebur128=metadata=1:framelog=verbose,ametadata=mode=print:key=lavfi.r128.M:file=-', '-f', 'null', '-'];
   const { log, frames } = await new Promise<{ log: string; frames: string }>((resolve, reject) =>
     execFile(ffmpeg, args, { maxBuffer: 64 << 20 }, (err, frames, log) => err ? reject(err) : resolve({ log, frames })));
   const level = Number(/Integrated loudness:\s*I:\s*([-\d.]+) LUFS/.exec(log)?.[1]);
@@ -370,7 +372,11 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
   const files = sfx ? sfxFiles(typeof sfx === 'string' ? sfx : undefined) : {};
   const names = new Set(Object.keys(files));
   const families = new Set([...names].map((n) => n.split('.')[0]!));
-  const levels = hasSource && sfx ? await measureSource(ffmpeg, timeline.video.path) : { voiceDb: 0, momentary: [] };
+  // The voice goes where the timeline's times are counted from. One that says they are the
+  // picture's gets the silences that put the track in step with it; one saved before timelines
+  // said so counted from the track's first sample, and its voice is read that way still.
+  const clock = hasSource && sfx && timeline.clock === 'picture' ? await soundClock(timeline.video.path, { ffmpeg }) : null;
+  const levels = hasSource && sfx ? await measureSource(ffmpeg, timeline.video.path, clock?.silences) : { voiceDb: 0, momentary: [] };
   const candidates = sfx ? sfxCues(timeline, families) : [];
   // Openings differ a lot in how long they climb: measure them before choosing one.
   // A word that names its own sound takes the arrangement over: nothing to choose then.
@@ -400,7 +406,8 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
     open.atMs = Math.max(open.atMs, ...peaks);
   }
   const kept = open && !directed ? cues.filter((c) => c === open || c.reason || c.atMs >= open.atMs + TEXT_GAP_MS) : cues;
-  return { files, cues: kept.sort((a, b) => a.atMs - b.atMs), info, voiceDb: levels.voiceDb, sfxDb };
+  return { files, cues: kept.sort((a, b) => a.atMs - b.atMs), info, voiceDb: levels.voiceDb, sfxDb,
+    ...(clock && (clock.silences.length || clock.unsteady) ? { clock: { ...clock, source: timeline.video.path } } : {}) };
 }
 
 /** Measure the same bandwidth and both channels that listeners hear. Mono summing
@@ -502,6 +509,8 @@ export function sfxMix(
     info?: Record<string, SoundInfo>;
     voiceDb?: number;
     sfxDb?: number;
+    /** From prepareSound, for a voice that is not in step with the picture as it comes: how it is put there, and the file it is read from. */
+    clock?: SoundClock & { source: string };
   },
 ): { inputs: string[]; graph: string } | null {
   const fmt = STEREO;
@@ -540,14 +549,22 @@ export function sfxMix(
   // below, which work by timestamp, misfire (no fade at the cut, sounds silenced, a wrong length).
   // So each mix gets a first input that outlasts the clip: a padded voice here, silence below.
   if (o.voice && !o.stem) {
-    // amix also lines its inputs up sample for sample from their first frame, whatever their
-    // timestamps say. The sounds are timed on the file's clock, so the voice is put on it first.
-    // That comes after the format, not before: ffmpeg then still converts the sample rate where
-    // it always did, ahead of the cut a seek makes, and a voice that is in place is untouched.
+    // A voice that is in step with the picture as it comes is mixed as it always was.
+    let read = `[${o.voice}]${fmt}`;
+    if (o.clock) {
+      // One that needs silence, or whose timestamps cannot be trusted, is read whole, from its
+      // first sample, has the silences put in, and only then is cut to the clip. amix lines its
+      // inputs up sample for sample from their first frame, whatever their timestamps say, so
+      // the silence has to be in the samples. And after a seek ffmpeg hands the track over by
+      // its timestamps: the count of its samples, which says where each silence goes, is lost.
+      const label = o.fromMs > 0 ? `${o.firstInput + used.length}:a:0` : o.voice;
+      if (o.fromMs > 0) inputs.push('-i', o.clock.source);
+      read = `[${label}]${fmt},${placed(o.clock.silences, 48000, { fromS: o.fromMs / 1000, toS: o.fromMs / 1000 + seconds + 1 })}`;
+    }
     // A track that gives no frame at all (an empty one, a preview that starts after the audio has
     // ended) leaves apad nothing to count from, and its padding comes without timestamps: those
     // frames, and only those, get their sample count. A frame that has a time keeps it.
-    voice.push(`[${o.voice}]${fmt},${ON_FILE_CLOCK}${level},apad=whole_dur=${(seconds + 1).toFixed(3)},${STAMP_UNTIMED}[voice]`);
+    voice.push(`${read}${level},apad=whole_dur=${(seconds + 1).toFixed(3)},${STAMP_UNTIMED}[voice]`);
     mixIns.push('[voice]');
   }
   if (labels.length) {

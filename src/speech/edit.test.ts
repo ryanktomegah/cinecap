@@ -238,6 +238,16 @@ describe('transcript round trip', () => {
     expect(back.meta).toEqual({ model: 'small' });
   });
 
+  it('keeps what a transcript says its times count from, and claims nothing for one that does not say', () => {
+    // The sound mix places the voice by this: lost on the way through a file, the sounds of a
+    // video whose audio starts late would leave its voice.
+    expect(parseTranscriptJson(formatTranscriptJson({ ...t, clock: 'picture' })).clock).toBe('picture');
+    expect(formatTranscriptJson(t)).not.toContain('"clock"');
+    expect(parseTranscriptJson(formatTranscriptJson(t)).clock).toBeUndefined();
+    const other = formatTranscriptJson({ ...t, clock: 'picture' }).replace('"picture"', '"track"');
+    expect(parseTranscriptJson(other).clock).toBeUndefined();
+  });
+
   it('keeps untouched timings when an edited file adds untimed words or splits one', () => {
     const data = JSON.parse(formatTranscriptJson(t)) as { words: Array<Record<string, unknown>> };
     data.words[3] = { ...data.words[3], text: 'Acme' }; // text edit keeps the time

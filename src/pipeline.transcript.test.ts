@@ -27,6 +27,22 @@ describe('getTranscript', () => {
     expect(logs.join('\n')).toMatch(/fix: large language model → LLM ×1/);
   });
 
+  it('keeps what the transcript says its times count from through a fix', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cinecap-clock-'));
+    try {
+      const file = join(dir, 't.json');
+      const words = [{ text: 'a', startMs: 0, endMs: 100, confidence: 1 }, { text: 'modle.', startMs: 100, endMs: 600, confidence: 1 }];
+      writeFileSync(file, formatTranscriptJson({ language: 'en', source: 'whisper.cpp', clock: 'picture', words }));
+      const plain = await getTranscript({ input: 'unused.mp4', transcript: file });
+      const fixed = await getTranscript({ input: 'unused.mp4', transcript: file, fixes: ['modle=model'] });
+      expect(plain.transcript.clock).toBe('picture');
+      expect(fixed.transcript.clock).toBe('picture');
+      expect(fixed.transcript.words[1]!.text).toBe('model.');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('skips a fix the transcript file already lists as applied', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cinecap-fix-'));
     try {

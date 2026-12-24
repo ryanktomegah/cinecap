@@ -304,6 +304,7 @@ export function transcriptText(words: Word[]): string {
  */
 export function formatTranscriptJson(t: Transcript): string {
   const head: Record<string, unknown> = { format: 'cinecap-transcript', version: 1, language: t.language, source: t.source };
+  if (t.clock) head.clock = t.clock;
   if (t.meta) head.meta = t.meta;
   const lines = Object.entries(head).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
   const words = t.words.map(

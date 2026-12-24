@@ -476,6 +476,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const omitted = timeline.groups.filter((g) => !g.words.length).length;
   if (omitted) log('placement', `${omitted} visual slices have no face-clear space; their words are kept in the subtitles`);
 
+  // The sound mix places the voice by what the words' times are counted from.
+  if (transcript.clock) timeline.clock = transcript.clock;
   const writes: Promise<unknown>[] = [];
   const out = async (path: string | undefined, data: string) => {
     if (!path) return;

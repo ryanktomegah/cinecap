@@ -142,6 +142,7 @@ function fromCinecap(d: Json): Transcript {
     confidence: num(w.confidence),
   }));
   const t: Transcript = { language: typeof d.language === 'string' ? d.language : 'und', words: normalizeWords(fillTimes(loose)), source: typeof d.source === 'string' ? d.source : 'json' };
+  if (d.clock === 'picture') t.clock = 'picture';
   if (isObj(d.meta)) t.meta = d.meta;
   return t;
 }
