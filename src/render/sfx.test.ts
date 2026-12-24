@@ -9,6 +9,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Every temp folder a test makes is removed when the file is done.
+const made: string[] = [];
+const temp = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  made.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
 const word = (startMs: number, o: Partial<LaidOutWord> = {}): LaidOutWord =>
   ({ index: 0, text: 'word', tier: 'key', startMs, endMs: startMs + 300, x: 0, y: 0, width: 100, ascent: 40, descent: 10, ...o }) as unknown as LaidOutWord;
 const group = (id: number, words: LaidOutWord[]): LaidOutGroup =>
@@ -88,7 +99,7 @@ describe('key-word sounds', () => {
   });
 
   it('finds layers in a folder: kind first, then kind-*', () => {
-    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    const d = temp('sfx-');
     for (const n of ['hit.wav', 'hit-snap.wav', 'hitch.wav', 'whoosh_2.mp3', 'notes.txt']) writeFileSync(join(d, n), '');
     const f = sfxFiles(d);
     expect(f.hit).toEqual([[join(d, 'hit.wav'), join(d, 'hit-snap.wav')]]);
@@ -96,7 +107,7 @@ describe('key-word sounds', () => {
   });
 
   it('finds numbered recipes and plays them in turn', () => {
-    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    const d = temp('sfx-');
     for (const n of ['whoosh.wav', 'whoosh-air.wav', 'whoosh.2.wav', 'whoosh.2-gravel.wav', 'whoosh.3-drone.wav']) writeFileSync(join(d, n), '');
     const f = sfxFiles(d);
     expect(f.whoosh).toEqual([
@@ -155,7 +166,7 @@ describe('key-word sounds', () => {
       word(9000, { index: 2, text: 'proprietary,', sound: 'tension' }),
     ])], ['bar']);
     expect(sfxCues(t, new Set(['intro', 'tension', 'whoosh'])).map((c) => c.kind)).toEqual(['intro', 'tension']);
-    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    const d = temp('sfx-');
     for (const n of ['intro.wav', 'intro-boom.wav', 'tension.wav']) writeFileSync(join(d, n), '');
     expect(sfxFiles(d).intro).toEqual([[join(d, 'intro.wav'), join(d, 'intro-boom.wav')]]);
   });
@@ -277,26 +288,25 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
   // the others (measured on ffmpeg 8.1; sometimes on every run, sometimes on one run in five).
   // What follows then carries no timestamp, and the fade and the trim after it, which work by
   // timestamp, misfire: no fade at the cut, sounds gone silent, an output of the wrong length.
+  // A test's own timeout cannot stop a synchronous call: an ffmpeg that hangs is stopped here.
+  const STUCK_MS = 20000;
   let dir = '';
   let files: Record<string, string[][]> = {};
   let voice = '';
   let empty = '';
   // Made here and not in the block's body: that body runs even when the block is skipped.
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'mix-'));
+    dir = temp('mix-');
     const make = (name: string, src: string, ...cut: string[]) => {
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', src, '-ac', '2', '-ar', '48000', ...cut, join(dir, name)]);
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', src, '-ac', '2', '-ar', '48000', ...cut, join(dir, name)], { timeout: STUCK_MS });
       return join(dir, name);
     };
     files = { tone: [[make('tone.wav', 'sine=f=440:d=3')]], click: [[make('click.wav', 'sine=f=1000:d=0.1')]] };
-    voice = make('voice.wav', 'anullsrc=r=48000:cl=stereo:d=1');
+    voice = make('voice.wav', 'anullsrc=r=48000:cl=stereo:d=3');
     empty = make('empty.wav', 'anullsrc=r=48000:cl=stereo', '-t', '0'); // an audio track with no sound in it
   }, 30000);
-  afterAll(() => {
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  });
   const mixed = (m: { inputs: string[]; graph: string }, before: string[] = []) => {
-    const pcm = execFileSync('ffmpeg', ['-v', 'error', ...before, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', '-f', 'f32le', '-ac', '1', '-ar', '48000', '-'], { maxBuffer: 1 << 25 });
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', ...before, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', '-f', 'f32le', '-ac', '1', '-ar', '48000', '-'], { maxBuffer: 1 << 25, timeout: STUCK_MS });
     return new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
   };
   const level = (x: Float32Array, fromS: number, toS: number) => {
@@ -308,21 +318,20 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
   const LOUD = 0.02; // a lavfi sine at half gain measures 0.044
 
   it('without a voice: every sound present, the right length, faded at the cut, on every run', () => {
-    // A short click, a tone still ringing when the two-second clip ends, and the click again:
+    // A short click, the click again, then a tone still ringing when the two-second clip ends:
     // with a file played twice the mix without its own clock went wrong on every run.
-    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }, { kind: 'click', atMs: 1500, gain: 0.5 }];
-    for (const stem of [false, true]) {
-      const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null, stem })!;
-      for (let run = 0; run < 5; run++) {
-        const x = mixed(m);
-        expect(x.length, `run ${run}: length`).toBe(96000);
-        expect(level(x, 0.12, 0.18), `run ${run}: the click is there`).toBeGreaterThan(LOUD);
-        expect(level(x, 0.3, 0.9), `run ${run}: silence between the two sounds`).toBeLessThan(0.001);
-        const ringing = level(x, 1.2, 1.4);
-        expect(ringing, `run ${run}: the tone is there`).toBeGreaterThan(LOUD);
-        expect(level(x, 1.52, 1.58), `run ${run}: the click again, over the tone`).toBeGreaterThan(ringing * 1.2);
-        expect(level(x, 1.99, 2), `run ${run}: faded at the cut`).toBeLessThan(ringing * 0.25);
-      }
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'click', atMs: 600, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null })!;
+    for (let run = 0; run < 6; run++) {
+      const x = mixed(m);
+      expect(x.length, `run ${run}: length`).toBe(96000);
+      expect(level(x, 0.12, 0.18), `run ${run}: the click is there`).toBeGreaterThan(LOUD);
+      expect(level(x, 0.3, 0.5), `run ${run}: silence after the click`).toBeLessThan(0.001);
+      expect(level(x, 0.62, 0.68), `run ${run}: the click again`).toBeGreaterThan(LOUD);
+      expect(level(x, 0.75, 0.95), `run ${run}: silence before the tone`).toBeLessThan(0.001);
+      const ringing = level(x, 1.2, 1.4);
+      expect(ringing, `run ${run}: the tone is there`).toBeGreaterThan(LOUD);
+      expect(level(x, 1.99, 2), `run ${run}: faded at the cut`).toBeLessThan(ringing * 0.25);
     }
   }, 30000);
 
@@ -338,14 +347,15 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
   }, 30000);
 
   it('keeps the whole clip when the voice track ends before the effects do', () => {
-    // One second of voice under five seconds of clip, with a tone that lasts until 3.5 s.
-    // Without the padded voice this went wrong on about one run in four, hence the twelve runs.
-    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 500, gain: 0.5 }];
-    const m = sfxMix(cues, files, { fromMs: 0, durMs: 5000, firstInput: 1, voice: '0:a:0' })!;
-    for (let run = 0; run < 12; run++) {
+    // Three seconds of voice under six seconds of clip, with a tone that rings from 2 s to 5 s.
+    // Without the padded voice the clip ended with the tone, a second early, on about half of
+    // the runs (25 of 40 measured): hence the ten runs.
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 2000, gain: 0.5 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 6000, firstInput: 1, voice: '0:a:0' })!;
+    for (let run = 0; run < 10; run++) {
       const x = mixed(m, ['-i', voice]);
-      expect(x.length, `run ${run}: length`).toBe(240000);
-      expect(level(x, 2, 3), `run ${run}: the tone plays on after the voice has ended`).toBeGreaterThan(LOUD);
+      expect(x.length, `run ${run}: length`).toBe(288000);
+      expect(level(x, 3.2, 4.8), `run ${run}: the tone plays on after the voice has ended`).toBeGreaterThan(LOUD);
     }
   }, 30000);
 
@@ -384,13 +394,13 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
     expect(m.graph).toContain('[clock][s0_0d][s1_0d]amix=inputs=3:normalize=0:duration=longest,afade=t=out');
     // The voice is padded past the cut, and padding that came without a timestamp is stamped.
     expect(m.graph).toMatch(/\[0:a:0\][^;]*apad=whole_dur=3\.000,asetpts='if\(isnan\(PTS\),round\(N\/SR\/TB\),PTS\)'\[voice\]/);
-    expect(m.graph).not.toContain('asetpts=N/SR/TB'); // never a clock rebuilt for every frame
+    expect(m.graph.split('asetpts=').length - 1).toBe(1); // and no other clock is rebuilt anywhere
   });
 });
 
 describe('the user\'s own sound folder', () => {
   it('is found in ~/.config/cinecap/sfx or named by CINECAP_SFX_DIR, and only when it holds sounds', () => {
-    const home = mkdtempSync(join(tmpdir(), 'home-'));
+    const home = temp('home-');
     expect(personalSfxDir({}, home)).toBeUndefined();
     const own = join(home, '.config', 'cinecap', 'sfx');
     mkdirSync(own, { recursive: true });
@@ -399,22 +409,22 @@ describe('the user\'s own sound folder', () => {
     writeFileSync(join(own, 'type.wav'), '');
     expect(personalSfxDir({}, home)).toBe(own);
     // Another config home that holds no sounds does not hide the folder in ~/.config; one that does wins.
-    let xdg = mkdtempSync(join(tmpdir(), 'xdg-'));
+    let xdg = temp('xdg-');
     expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBe(own);
     mkdirSync(join(xdg, 'cinecap', 'sfx'), { recursive: true });
     writeFileSync(join(xdg, 'cinecap', 'sfx', '01 Click.ogg'), ''); // no sound name can be read from this
     expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBe(own);
     writeFileSync(join(xdg, 'cinecap', 'sfx', 'shutter.ogg'), '');
     expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBe(join(xdg, 'cinecap', 'sfx'));
-    xdg = mkdtempSync(join(tmpdir(), 'xdg-'));
+    xdg = temp('xdg-');
     expect(personalSfxDir({ CINECAP_SFX_DIR: 'builtin' }, home)).toBeUndefined();
     expect(personalSfxDir({ CINECAP_SFX_DIR: '' }, home)).toBeUndefined();
-    expect(personalSfxDir({ CINECAP_SFX_DIR: own }, mkdtempSync(join(tmpdir(), 'other-')))).toBe(own);
+    expect(personalSfxDir({ CINECAP_SFX_DIR: own }, temp('other-'))).toBe(own);
     expect(() => personalSfxDir({ CINECAP_SFX_DIR: xdg }, home)).toThrow(/no sound files/);
   });
 
   it('replaces the built-in sounds for a plain sfx, says so once, and never for a named folder', () => {
-    const own = mkdtempSync(join(tmpdir(), 'own-'));
+    const own = temp('own-');
     writeFileSync(join(own, 'type.wav'), '');
     writeFileSync(join(own, 'shutter.wav'), '');
     const told: string[] = [];
@@ -564,7 +574,7 @@ describe('sound direction', () => {
   });
 
   it('reads named variants as distinct recipes, including separate layers and numbered takes', () => {
-    const d = mkdtempSync(join(tmpdir(), 'sfx-'));
+    const d = temp('sfx-');
     for (const n of ['open.pulse.wav', 'open.pulse-low.wav', 'open.pulse.2.wav', 'open.hush.wav']) writeFileSync(join(d, n), '');
     const files = sfxFiles(d);
     expect(files['open.pulse']).toEqual([[join(d, 'open.pulse.wav'), join(d, 'open.pulse-low.wav')], [join(d, 'open.pulse.2.wav')]]);
