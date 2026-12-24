@@ -18,8 +18,8 @@ You get `talk.captioned.mp4`:
 - **A few looks in one video.** `cinecap mix` weaves three to five looks through a talk: the look changes every caption or two, each passage takes the look that suits what is being said, and no look plays twice in a row.
 - **One key word per caption.** One word carries the meaning and gets the look's treatment. English and French rules are built in, or an LLM can pick the word (`--llm`).
 - **A director, not a template.** Each caption gets a role from what is said: a number is shown big, a punchline gets the big moment, a question and an aside each get their own treatment, and ordinary lines stay plain so the big ones count.
-- **Text behind the speaker.** In every look, the big key word can tuck behind the person's shoulder or the top of their head, cut along their outline. A legibility guard measures, frame by frame, how much of each word is covered and brings it forward when the speaker would hide more than 25%.
-- **Keeps clear of faces, on-screen text and products.** Captions never cover a face, text already in the footage, or a product or prop such as a phone, bottle or screen. They sit where the background is calm, and switch to dark ink on a light surface.
+- **Text behind the speaker.** Cinecap moves, scales or stacks captions around the speaker. When letters reach a shoulder or the top of a head, the person stays in front. This applies to every look and to saved timelines.
+- **Keeps clear of faces, on-screen text and products.** Cinecap looks for clear space around detected faces, text and objects. If an animated phrase won't fit, it tries a simple fade. Review crowded shots and fast cuts for missed detections.
 - **Editable in your editor.** `cinecap export` hands the captions to After Effects, Final Cut Pro, DaVinci Resolve or Premiere Pro as live text. A transparent overlay (`--overlay`), SRT and VTT are there too, and the edit itself is plain JSON you can change and re-render.
 
 ## Examples
@@ -305,7 +305,7 @@ keep your choices across renders.
 video ─► speech: ffmpeg → whisper.cpp → words → caption groups → key words → director
       └► vision: ffprobe → YuNet faces, PP-OCR text, scene cuts → palette → placement regions
 groups + regions + style ─► layout: line-break search, type scale, fit to region, depth tuck
-          └► vision: MODNet person mattes (only where a word may go behind) → layout again
+          └► vision: MODNet person mattes for visible captions → fit around the speaker
 Timeline ─► render: per-word animation, legibility guard, matte cut → canvas → ffmpeg
 ```
 

@@ -42,7 +42,7 @@ The director uses smooth opacity ramps of up to 135 ms for compact text and 205 
 
 A backlit landscape interview can use a soft, continuous falloff in exposure on the caption side. This applies across the whole clip, including speech gaps, when at least three groups occupy the same side, cover at least 75% of the duration and show bright detail in at least 55% of groups. Delete the top-level `sideLight` field in the timeline before replay to remove it. Explicit presets and manual positions skip this treatment.
 
-Explicit presets supply their own fonts, palette and depth defaults. Explicit style flags such as `--animation`, `--font2`, `--color`, `--align` and `--depth` take priority. The automatic pairing leaves invert, bar and glitch off by default. Use `--fx auto` to enable them. `--no-director` conflicts with visual direction.
+Explicit presets supply their own fonts and palette. Style flags such as `--animation`, `--font2`, `--color` and `--align` take priority. Every export keeps the speaker in front, including when a saved timeline contains an older depth setting. The automatic pairing leaves invert, bar and glitch off by default. Use `--fx auto` to enable them. `--no-director` conflicts with visual direction.
 
 ## Review and limits
 

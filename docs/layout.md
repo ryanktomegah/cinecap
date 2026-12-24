@@ -234,24 +234,22 @@ you / know you were good?", which splits "you | know"; ours breaks at the clause
 
 ## Depth: words behind the speaker
 
-`style.depth` marks which words may be drawn behind the person; the renderer cuts them with the
-person matte and applies the per-frame legibility guard (more than `style.depthMaxCover`, default
-0.25, of a word's ink covered → drawn in front). Layout only marks candidates and places them.
+Cinecap exports every word behind the speaker. `foregroundTimeline` upgrades older layouts,
+including per-caption overrides. `fitForeground` samples the silhouette during the caption
+and searches for a readable position, size or stack. The renderer cuts the text along the
+person's outline. A missing mask stops the export.
 
-- `'off'` / unset: no word carries `depth`.
-- `'auto'`: key words whose effective size is ≥ 1.45× the base (tier size × face compensation)
-  get `depth: 'behind'` (0.2.0: was 1.6×, which left the default 1.5× key of documentary, film,
-  punch and karaoke out). Big letters survive a partial cover; ordinary words never go behind.
-- `'always'`: every word.
+The low-level layout functions still accept the legacy hints `off` and `auto` when planning
+which words to tuck. These hints only affect the initial layout.
 
-**Tuck.** When depth is on and the caption has a speaker (the largest face in `scene.faces`
+**Tuck.** When the caption has a speaker (the largest face in `scene.faces`
 during the caption, or the nearest sample within 1 s), layout moves the biggest "behind" word, the
 key, so a little of it tucks behind the person, as the reel does: the "d" of "death." is cut along
 the shoulder curve, the "a" of "against" sits under the arm.
 
 **The person** (`PersonField`, on a grid of long side 480, ≈ 4 frame px per cell at 1080p):
 
-- **With mattes** (`options.mattes`, vision's `openMattes`; the pipeline's second layout pass):
+- **With mattes** (`options.mattes`, vision's `openMattes` when passed to `layoutGroups`):
   6–24 samples (about every other frame) over the caption's on-screen life, 200 ms before
   `startMs` to `endMs` (the span the pipeline computes mattes for), block-averaged onto the grid.
   **Reliable** = covered (≥ 50 %) in every sample: what hides a letter for the caption's whole
@@ -307,8 +305,12 @@ face sizes: 54–107 px (0.05–0.10 of the height) for the whole shot, instead 
 caption to the next. This moves the block off vision's mouth-line anchor toward chest level when
 depth is on; the reel's own "Success or death." sits at chest level.
 
-Looks whose words the renderer keeps in front (`textBg.enabled`, `animation: 'highlight'`, see
-render's `depthBlocked`) are marked but never moved.
+The layout stage can skip a tuck for a text background. The final mask still applies to
+the caption, including its background and highlight pill.
+
+If the usual placements leave a phrase empty, Cinecap retries that phrase with a simple
+fade and no lockup. The protected faces, safe area and final speaker mask still apply.
+If the phrase still cannot fit, its words remain in the transcript.
 
 Among the moves in range, the one nearest the aim with the least movement wins (scored in
 half-bands + key sizes + 4 × unstable ink, on a grid of 2.5 % of the size or one cell). Hard
@@ -316,9 +318,8 @@ limits on every move: no word, decorations included, may touch the face box (the
 speaker's boxes during the caption, plus max(1 % of frame width, 8 % of face width)); every word
 stays 1.5 % of the width inside the frame; the danger cover stays ≤ 0.8 × `depthMaxCover`. The
 best candidates are then checked **exactly against every sample** (render's formula) and the
-first whose worst sample stays ≤ 0.9 × `depthMaxCover` wins, so the guard keeps it behind for its
-whole life. When nothing qualifies nothing moves (the word is still a candidate; the renderer
-decides per frame). `bbox` follows the moved words.
+first whose worst sample stays ≤ 0.9 × `depthMaxCover` wins. If no candidate qualifies, this pass
+keeps the original position. The final fit and mask still apply. `bbox` follows the moved words.
 
 **Face-top band (`TUCK.behindFaceTop`, 0.2; 0 = off).** Face detectors put the box top at the crown on
 close-ups, so with the face box as a hard no-overlap an above-head tuck has no room: on the
@@ -326,7 +327,7 @@ portrait fixture the crown is −9 to 28 px from the box top while 15 % of the k
 (margin and the stack look's underline included). A word that stays behind the person never
 covers the face, and the box's top band is hair and forehead, so the key may enter the top
 `behindFaceTop` × face height of the box (other words and lines never), only when the matte was
-readable at every sample of its life (render puts a word in front if any frame lacks one) and
+readable at every sample of its life and
 every sample stays ≤ 0.9 × `depthMaxCover`, also where a shared slide put it there (otherwise
 that caption is laid out again with the box wholly clear). The coordinator set it to 0.2
 (22ad8cb, contract request 11).

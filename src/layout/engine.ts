@@ -1358,7 +1358,19 @@ export function layoutGroups(
         out = { ...body, placement: 'body' };
       }
     }
-    const override = options.groupStyles?.[i];
+    let override = options.groupStyles?.[i];
+    // Tracking, overshoot or a moving block can fail clearance even when the
+    // words themselves fit. Retry just this slice, keeping all safety bounds.
+    if (!out.words.length && input.group.words.length &&
+      (input.style.animation !== 'fade' || (input.style.lockup && input.style.lockup !== 'none'))) {
+      const quiet = { animation: 'fade', lockup: 'none' } as const;
+      const retry = layoutGroupDetailed({ ...input, speaker: null, person: null,
+        style: { ...input.style, ...quiet } }).group;
+      if (retry.words.length) {
+        out = retry;
+        override = { ...override, ...quiet };
+      }
+    }
     if (override) out.style = override;
     const treatment = groups[i]!.treatment;
     if (treatment) out.treatment = treatment;

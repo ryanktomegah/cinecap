@@ -649,6 +649,24 @@ it('does not request an automatic depth matte for a word with no speaker', () =>
 });
 
 
+it('uses a fade only where cinematic tracking would hide the whole caption', () => {
+  const sc = scene(1280, 720);
+  const slot: Region = { x: .2, y: .1, w: .6, h: .4, align: 'center', vAlign: 'middle' };
+  const faces = [{ x: 0, y: 0, w: .24, h: 1 }, { x: .76, y: 0, w: .24, h: 1 }];
+  const look = { animation: 'cinematic' as const, scale: 1.2 };
+  const groups = [g('conservation:k'), g('conservation:k', 1)];
+  const result = layoutGroups(groups, [slot, slot], sc, DEFAULT_STYLE, {
+    protectedFaces: [faces, []], groupStyles: [look, look],
+  });
+  const first = result.groups[0]!;
+  expect(first.style?.animation).toBe('fade');
+  expect(first.words.map(w => w.text)).toEqual(['conservation']);
+  expect(first.bbox.x).toBeGreaterThan(sc.video.width * .24);
+  expect(first.bbox.x + first.bbox.w).toBeLessThan(sc.video.width * .76);
+  expect(result.groups[1]!.style?.animation).toBe('cinematic');
+  expect(look.animation).toBe('cinematic');
+});
+
 it('omits a visual slice when every possible glyph would cover a protected face', () => {
   const timeline = layoutGroups([g('meaning:k')], [BAND], LANDSCAPE, DEFAULT_STYLE, {
     protectedFaces: [[{ x: 0, y: 0, w: 1, h: 1 }]],
