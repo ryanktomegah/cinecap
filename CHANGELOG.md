@@ -32,6 +32,10 @@
 
 ### Fixed
 - `cinecap mix`: one fast opening phrase no longer leaves the whole video in a single look.
+- The sound mix is now the same on every run. With a voice, the effects could miss their short
+  fade at the end of a clip, and a voice track shorter than the video could cut the sound short.
+  In the separate sound file written beside an overlay, and for a video with no audio track, the
+  sounds after the first could be missing, on every run for some arrangements.
 
 ## 0.3.0 (2026-12-22)
 

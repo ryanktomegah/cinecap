@@ -44,6 +44,8 @@ const LAYER_GAIN = 0.6;
 const NORM_DBFS = -19;
 /** Sounds are cut after this long (a ringing tail would sit under the next line). */
 const MAX_SOUND_S = 8;
+/** How long past the cut the effects' clock runs: longer than any sound, also one played slower. */
+const CLOCK_TAIL_S = 2 * MAX_SOUND_S;
 /**
  * A ringing tail lasts until the next sound (at least MID_TAIL_S): a boom carries the moment
  * until something else takes over; the last sound rings out.
@@ -529,15 +531,21 @@ export function sfxMix(
   const voice: string[] = [];
   const leveled = fmt + (voiceDb ? `,volume=${voiceDb.toFixed(2)}dB` : '');
   const mixIns: string[] = [];
+  const seconds = o.durMs / 1000;
+  // amix takes its clock from its first input and loses it when that input ends before the others
+  // (ffmpeg 8.1): what it outputs from then on carries no timestamp, and the fade and the trim
+  // below, which work by timestamp, misfire (no fade at the cut, sounds silenced, a wrong length).
+  // So each mix gets a first input that outlasts the clip: a padded voice here, silence below.
   if (o.voice && !o.stem) {
-    voice.push(`[${o.voice}]${leveled}[voice]`);
+    voice.push(`[${o.voice}]${leveled},apad=whole_dur=${(seconds + 1).toFixed(3)}[voice]`);
     mixIns.push('[voice]');
   }
-  const seconds = o.durMs / 1000;
   if (labels.length) {
     // Fade only the effects at the cut. Do not fade the source's final syllable.
     const fade = Math.min(0.09, seconds / 3);
-    parts.push(`${labels.join('')}amix=inputs=${labels.length}:normalize=0:duration=longest,` +
+    // Silence from the clip's zero until after the longest tail a sound can leave past the cut.
+    parts.push(`anullsrc=channel_layout=stereo:sample_rate=48000,${fmt},atrim=duration=${(seconds + CLOCK_TAIL_S).toFixed(3)}[clock]`);
+    parts.push(`[clock]${labels.join('')}amix=inputs=${labels.length + 1}:normalize=0:duration=longest,` +
       `afade=t=out:st=${(seconds - fade).toFixed(4)}:d=${fade.toFixed(4)}[effects]`);
     mixIns.push('[effects]');
   }

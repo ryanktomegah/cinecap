@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
 import { MIN_GAP_MS, bundledSfxDir, personalSfxDir, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays, useSfxDir } from './sfx.js';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,7 +54,7 @@ describe('key-word sounds', () => {
     expect(m.graph).toContain('adelay=100:all=1');
     expect(m.graph).toContain('adelay=2100:all=1');
     expect(m.graph).toContain('[0:a:0]');
-    expect(m.graph).toContain('[s0_0d][s0_1d]amix=inputs=2:normalize=0');
+    expect(m.graph).toContain('[clock][s0_0d][s0_1d]amix=inputs=3:normalize=0');
     expect(m.graph).toContain('[voice][effects]amix=inputs=2:normalize=0');
     expect(sfxMix([], files, { fromMs: 0, durMs: 1000, firstInput: 2, voice: null })).toBeNull();
   });
@@ -266,6 +267,91 @@ describe('key-word sounds', () => {
     expect(m.graph).not.toContain('atrim=start'); // nothing cut off the riser
     expect(m.graph).toContain('adelay=0:all=1'); // the riser starts with the video
     expect(m.graph).toContain('adelay=2800:all=1'); // the hit lands on its peak
+  });
+});
+
+const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+
+describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
+  // ffmpeg's amix takes its clock from its first input and loses it when that input ends before
+  // the others (measured on ffmpeg 8.1; sometimes on every run, sometimes on one run in five).
+  // What follows then carries no timestamp, and the fade and the trim after it, which work by
+  // timestamp, misfire: no fade at the cut, sounds gone silent, an output of the wrong length.
+  const dir = mkdtempSync(join(tmpdir(), 'mix-'));
+  const make = (name: string, src: string) => {
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', src, '-ac', '2', '-ar', '48000', join(dir, name)]);
+    return join(dir, name);
+  };
+  const files = { tone: [[make('tone.wav', 'sine=f=440:d=3')]], click: [[make('click.wav', 'sine=f=1000:d=0.1')]] };
+  const voice = make('voice.wav', 'anullsrc=r=48000:cl=stereo:d=1');
+  const mixed = (m: { inputs: string[]; graph: string }, before: string[] = []) => {
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', ...before, ...m.inputs, '-filter_complex', m.graph, '-map', '[aout]', '-f', 'f32le', '-ac', '1', '-ar', '48000', '-'], { maxBuffer: 1 << 25 });
+    return new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
+  };
+  const level = (x: Float32Array, fromS: number, toS: number) => {
+    const a = Math.round(fromS * 48000), b = Math.round(toS * 48000);
+    let sum = 0;
+    for (let i = a; i < b; i++) sum += (x[i] ?? 0) ** 2;
+    return Math.sqrt(sum / (b - a));
+  };
+  const LOUD = 0.02; // a lavfi sine at half gain measures 0.044
+
+  it('without a voice: every sound present, the right length, faded at the cut, on every run', () => {
+    // A short click, then a tone that is still ringing when the two-second clip ends.
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+    for (const stem of [false, true]) {
+      const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null, stem })!;
+      for (let run = 0; run < 10; run++) {
+        const x = mixed(m);
+        expect(x.length, `run ${run}: length`).toBe(96000);
+        expect(level(x, 0.12, 0.18), `run ${run}: the click is there`).toBeGreaterThan(LOUD);
+        expect(level(x, 0.3, 0.9), `run ${run}: silence between the two sounds`).toBeLessThan(0.001);
+        const ringing = level(x, 1.2, 1.4);
+        expect(ringing, `run ${run}: the tone is there`).toBeGreaterThan(LOUD);
+        expect(level(x, 1.99, 2), `run ${run}: faded at the cut`).toBeLessThan(ringing * 0.25);
+      }
+    }
+  });
+
+  it('plays one file twice: the second play is not lost when the first ends', () => {
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'click', atMs: 1200, gain: 0.5 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 0, voice: null })!;
+    for (let run = 0; run < 6; run++) {
+      const x = mixed(m);
+      expect(x.length, `run ${run}: length`).toBe(96000);
+      expect(level(x, 0.12, 0.18), `run ${run}: first play`).toBeGreaterThan(LOUD);
+      expect(level(x, 1.22, 1.28), `run ${run}: second play`).toBeGreaterThan(LOUD);
+    }
+  });
+
+  it('keeps the whole clip when the voice track ends before the effects do', () => {
+    // One second of voice under five seconds of clip, with a tone that lasts until 3.5 s.
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 500, gain: 0.5 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 5000, firstInput: 1, voice: '0:a:0' })!;
+    for (let run = 0; run < 12; run++) {
+      const x = mixed(m, ['-i', voice]);
+      expect(x.length, `run ${run}: length`).toBe(240000);
+      expect(level(x, 2, 3), `run ${run}: the tone plays on after the voice has ended`).toBeGreaterThan(LOUD);
+    }
+  });
+
+  it('counts samples exactly: no clip comes out a sample long or a few milliseconds short', () => {
+    // Sample counts such as 48048 were stamped one low by a rebuilt clock, and the limiter then
+    // moved everything after them by 5 ms.
+    const one = sfxMix([{ kind: 'tone', atMs: 1001, gain: 0.5 }], files, { fromMs: 0, durMs: 1010, firstInput: 0, voice: null })!;
+    expect(mixed(one).length).toBe(48480);
+    const many = Array.from({ length: 24 }, (_, i) => ({ kind: i % 3 ? 'click' : 'tone', atMs: 300 + i * 1601, gain: 0.5 }));
+    const long = sfxMix(many, files, { fromMs: 0, durMs: 40000, firstInput: 0, voice: null, stem: true })!;
+    expect(mixed(long).length).toBe(1920000);
+  });
+
+  it('gives every mix a first input that outlasts the clip', () => {
+    const cues = [{ kind: 'click', atMs: 100, gain: 0.5 }, { kind: 'tone', atMs: 1000, gain: 0.5 }];
+    const m = sfxMix(cues, files, { fromMs: 0, durMs: 2000, firstInput: 1, voice: '0:a:0' })!;
+    expect(m.graph).toMatch(/anullsrc=[^;]*atrim=duration=18\.000\[clock\]/); // the clip plus the longest tail
+    expect(m.graph).toContain('[clock][s0_0d][s1_0d]amix=inputs=3:normalize=0:duration=longest,afade=t=out');
+    expect(m.graph).toMatch(/\[0:a:0\][^;]*apad=whole_dur=3\.000\[voice\]/);
+    expect(m.graph).not.toContain('asetpts=N/SR/TB');
   });
 });
 
