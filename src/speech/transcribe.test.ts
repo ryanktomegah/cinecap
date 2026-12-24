@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CHUNK, HESITATION, cacheKey, parseWav, planChunks, speechHoles, transcribe, unpunctuated, vocabPrompt, wavBytes } from './transcribe.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'cinecap-transcribe-test-'));
@@ -188,4 +189,143 @@ describe('transcribe', () => {
       if (next) expect(w.endMs).toBeLessThanOrEqual(next.startMs);
     });
   }, 300_000);
+});
+
+// A video's audio track does not always start with the file: a screen recording, a clip cut out
+// of a longer one. The picture is on the file's clock, so the words have to be too.
+const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+describe.skipIf(!hasFfmpeg)('the clock of a transcript', () => {
+  const STUCK_MS = 20000;
+  const heard = join(dir, 'heard.wav');
+  const runs = join(dir, 'whisper-runs.txt');
+  const bin = join(dir, 'whisper-that-listens.sh');
+  const model = join(dir, 'clock-model.bin');
+  let inPlace = '';
+  let late = '';
+  let holed = '';
+  let changing = '';
+  // Made here and not in the block's body: that body runs even when the block is skipped.
+  beforeAll(() => {
+    // A stand-in whisper-cli: keeps a copy of the audio it is given, answers with no words.
+    const none = '{"result":{"language":"en"},"transcription":[]}';
+    writeFileSync(bin, `#!/bin/sh
+f=''; of=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -f) f="$2"; shift;;
+    -of) of="$2"; shift;;
+    *.wav) printf '%s' '${none}' > "$1.json";;
+  esac
+  shift
+done
+if [ -n "$f" ]; then cp "$f" '${heard}'; fi
+if [ -n "$of" ]; then printf '%s' '${none}' > "$of.json"; fi
+echo ran >> '${runs}'
+`);
+    chmodSync(bin, 0o755);
+    writeFileSync(model, 'x');
+    // Two seconds of picture, and a voice track with one 200 Hz tone half a second into it.
+    const talk = (name: string, lateS: number) => {
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=2',
+        ...(lateS ? ['-itsoffset', String(lateS)] : []), '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*200*t)*between(t,0.5,0.6)':s=48000:d=1.5",
+        '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-ac', '2', join(dir, name)], { timeout: STUCK_MS });
+      return join(dir, name);
+    };
+    inPlace = talk('in-place.mkv', 0);
+    late = talk('late.mkv', 0.3); // its voice track starts 0.3 s after the picture
+    // A voice that says its tone at 0.2 s and at 1.8 s, with the stretch from 0.51 s to 1.51 s left out.
+    holed = join(dir, 'holed.mkv');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=25:d=2', '-f', 'lavfi', '-i',
+      "aevalsrc='0.5*sin(2*PI*200*t)*(between(t,0.2,0.3)+between(t,1.8,1.9))':s=48000:d=2,aselect='not(between(t,0.5,1.5))'",
+      '-c:v', 'mjpeg', '-c:a', 'pcm_s16le', '-ac', '2', holed], { timeout: STUCK_MS });
+    // Two seconds of stereo at 48 kHz, then two of mono at 44.1 kHz, in one stream: ffmpeg builds
+    // its filters anew at the change.
+    const part = (name: string, rate: number, channels: number) => {
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=f=300:d=2:r=${rate}`, '-ac', String(channels), '-c:a', 'aac', '-f', 'mpegts', join(dir, name)], { timeout: STUCK_MS });
+      return readFileSync(join(dir, name));
+    };
+    changing = join(dir, 'changing.ts');
+    writeFileSync(changing, Buffer.concat([part('one.ts', 48000, 2), part('two.ts', 44100, 1)]));
+  }, 30000);
+  const options = (cache: string) => ({ model, whisperBin: bin, cacheDir: join(dir, cache), onDownloadProgress: () => {} });
+  const whisperRuns = () => (existsSync(runs) ? readFileSync(runs, 'utf8').trim().split('\n').length : 0);
+  const entry = (cache: string) => {
+    const folder = join(dir, cache, 'transcripts');
+    const names = readdirSync(folder).filter((n) => n.endsWith('.json'));
+    expect(names).toHaveLength(1);
+    return join(folder, names[0]!);
+  };
+  /** Makes a cache entry look like one written before the clock was recorded, with a word to know it by. */
+  const age = (file: string) => {
+    const { clock, ...rest } = JSON.parse(readFileSync(file, 'utf8')) as { clock?: string; transcript: { words: unknown[] } };
+    expect(clock).toBe('file');
+    rest.transcript.words = [{ text: 'kept', startMs: 100, endMs: 300, confidence: null }];
+    writeFileSync(file, JSON.stringify(rest));
+  };
+
+  /** What the stand-in whisper was given: its length, and the loudest sample of a stretch of it. */
+  const listened = () => {
+    const { pcm, sampleRate } = parseWav(readFileSync(heard));
+    expect(sampleRate).toBe(16000);
+    const loud = (fromS: number, toS: number) => {
+      let peak = 0;
+      for (let i = Math.round(fromS * sampleRate); i < Math.round(toS * sampleRate); i++) peak = Math.max(peak, Math.abs(pcm[i] ?? 0));
+      return peak;
+    };
+    return { pcm, sampleRate, loud };
+  };
+
+  it('gives whisper the audio where the file has it, with silence before a voice that starts late', async () => {
+    const t = await transcribe(late, options('cache-late'));
+    const { pcm, sampleRate, loud } = listened();
+    // 0.3 s of nothing, then the 1.5 s track: its tone is 0.8 s into the file.
+    expect(pcm.length / sampleRate).toBeCloseTo(1.8, 2);
+    expect(t.meta).toMatchObject({ audioMs: 1800 });
+    expect(loud(0, 0.3), 'before the track starts').toBe(0);
+    expect(loud(0.5, 0.6), 'where the track alone would put its tone').toBeLessThan(50);
+    expect(loud(0.82, 0.88), 'the tone where the file has it').toBeGreaterThan(5000);
+  }, 30000);
+
+  it('keeps a hole in the audio as silence, so the words after it stay where the picture has them', async () => {
+    const t = await transcribe(holed, options('cache-holed'));
+    const { pcm, sampleRate, loud } = listened();
+    expect(pcm.length / sampleRate).toBeCloseTo(2, 2);
+    expect(t.meta).toMatchObject({ audioMs: 2000 });
+    expect(loud(0.22, 0.28), 'the tone before the hole').toBeGreaterThan(5000);
+    expect(loud(0.52, 1.5), 'the hole').toBe(0);
+    expect(loud(1.82, 1.88), 'the tone after the hole, where the file has it').toBeGreaterThan(5000);
+  }, 30000);
+
+  it('adds nothing when the audio only changes format partway', async () => {
+    // Read through the filter the mix uses, this audio came out two seconds longer: built anew at
+    // the change, the filter took the two seconds so far for a late start.
+    await transcribe(changing, options('cache-changing'));
+    const { pcm, sampleRate, loud } = listened();
+    expect(pcm.length / sampleRate).toBeGreaterThan(3.9);
+    expect(pcm.length / sampleRate).toBeLessThan(4.2);
+    expect(loud(1.8, 2.3), 'no silence at the change').toBeGreaterThan(5000);
+  }, 30000);
+
+  it('keeps a transcript cached before the clock was recorded when the audio is in place', async () => {
+    const o = options('cache-kept');
+    await transcribe(inPlace, o);
+    const before = whisperRuns();
+    age(entry('cache-kept'));
+    const again = await transcribe(inPlace, o);
+    expect(again.words.map((w) => w.text)).toEqual(['kept']);
+    expect(whisperRuns(), 'whisper is not asked again').toBe(before);
+    // and the entry now says which clock it is on, so the audio is not looked at a second time
+    expect(JSON.parse(readFileSync(entry('cache-kept'), 'utf8'))).toMatchObject({ clock: 'file', transcript: { words: [{ text: 'kept' }] } });
+  }, 30000);
+
+  it('hears a video again when its cached words count from the first sample of a voice that starts late', async () => {
+    const o = options('cache-redone');
+    await transcribe(late, o);
+    const before = whisperRuns();
+    age(entry('cache-redone'));
+    const again = await transcribe(late, o);
+    expect(again.words, 'the old words are not served').toEqual([]);
+    expect(whisperRuns(), 'whisper is asked again').toBe(before + 1);
+    expect(JSON.parse(readFileSync(entry('cache-redone'), 'utf8'))).toMatchObject({ clock: 'file', transcript: { words: [] } });
+  }, 30000);
 });

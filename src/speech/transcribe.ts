@@ -1,10 +1,12 @@
 // OWNER: Speech team. Video → 16 kHz WAV (ffmpeg) → whisper.cpp → word timings refined on the audio.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { promisify } from 'node:util';
+import { parseFrames, silencesOnFileClock, withSilences } from '../core/audio.js';
 import type { Transcript } from '../core/types.js';
 import { DEFAULT_MODEL, defaultCacheDir, dtwPresetFor, ensureModel, isModelPath, stderrDownloadProgress, type ModelProgress } from './models.js';
 import { verifySpeech } from './verify.js';
@@ -16,6 +18,17 @@ import { hasDtw, parseWhisperJson, type RawWord, type WhisperJsonFull } from './
 export const PIPELINE_VERSION = 10;
 const MAX_THREADS = 4;
 const HASH_CHUNK = 4 * 1024 * 1024;
+/**
+ * The clock the times of a cached transcript are on: the file's, which is the picture's. An entry
+ * made before this was recorded counts from the first sample of the audio track instead. The two
+ * agree unless the track starts after the file does or skips a stretch of its timestamps.
+ */
+const CLOCK = 'file';
+/** How far from its place a cached time may be and still be kept: under what a word's timing is good to. */
+const CLOCK_SLACK_S = 0.05;
+/** The audio whisper hears: the first audio track, mono, at whisper's rate. */
+const HEARD_HZ = 16000;
+const HEARD = ['-vn', '-map', '0:a:0', '-ac', '1', '-ar', String(HEARD_HZ), '-c:a', 'pcm_s16le'];
 
 export interface WhisperOptions {
   /** whisper.cpp model name ("base", "small", "medium", "large-v3-turbo") or a path to a ggml .bin. Default "auto": Turbo (the quantized default, or the full one when installed). "verify": small checked against Turbo. */
@@ -86,11 +99,17 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
   const cacheFile = join(cacheDir, 'transcripts', `${key}.json`);
   if (!opts.noCache && existsSync(cacheFile)) {
     try {
-      const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as { transcript: Transcript; report: TranscribeReport };
-      progress(100);
-      const report = { ...cached.report, cached: true };
-      opts.onReport?.(report);
-      return { ...cached.transcript, meta: { ...report } };
+      const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as { transcript: Transcript; report: TranscribeReport; clock?: string };
+      // An entry from before the clock was recorded is kept when both clocks agree for this file,
+      // and says so from then on. When that cannot be told, it is used as it always was.
+      const moved = cached.clock === CLOCK ? false : await audioMoves(videoPath).catch(() => null);
+      if (moved !== true) {
+        if (moved === false && cached.clock !== CLOCK) await store(cacheFile, { ...cached, clock: CLOCK }).catch(() => undefined);
+        progress(100);
+        const report = { ...cached.report, cached: true };
+        opts.onReport?.(report);
+        return { ...cached.transcript, meta: { ...report } };
+      }
     } catch {
       // corrupt cache entry: fall through and redo it
     }
@@ -103,12 +122,21 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
     const work = await mkdtemp(join(tmpdir(), 'cinecap-speech-'));
     try {
       const wav = join(work, 'audio.wav');
-      await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', videoPath, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav]).catch((e: Error) => {
+      // The samples, and beside them where the file's clock has each frame of them.
+      const stamps = join(work, 'frames.txt');
+      await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', videoPath, ...HEARD, wav, ...HEARD, '-f', 'framecrc', stamps]).catch((e: Error) => {
         throw new Error(`ffmpeg could not extract audio from ${videoPath} (does it have an audio track?): ${e.message}`);
       });
       progress(5);
 
-      const { pcm, sampleRate } = await readWav(wav);
+      // On the file's clock: a word's time is then the time of the picture it is said under.
+      // The two files come from one decode; should they not add up, the audio is used as it came.
+      const read = await readWav(wav);
+      const sampleRate = read.sampleRate;
+      const frames = parseFrames(await readFile(stamps, 'utf8'), sampleRate);
+      const whole = frames.reduce((n, f) => n + f.samples, 0) === read.pcm.length;
+      const pcm = withSilences(read.pcm, whole ? silencesOnFileClock(frames, sampleRate) : []);
+      if (pcm !== read.pcm) await writeFile(wav, wavBytes(pcm, sampleRate));
       const audioMs = Math.round((pcm.length / sampleRate) * 1000);
       const db = envelopeDb(pcm, sampleRate);
       const thresholdDb = silenceThreshold(db);
@@ -233,9 +261,7 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
       };
       transcript.meta = { ...report, ...(recovered ? { recoveredWords: recovered } : {}) };
       await mkdir(join(cacheDir, 'transcripts'), { recursive: true });
-      const tmp = `${cacheFile}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify({ transcript, report }));
-      await rename(tmp, cacheFile);
+      await store(cacheFile, { transcript, report, clock: CLOCK });
       progress(100);
       opts.onReport?.(report);
       return transcript;
@@ -243,6 +269,24 @@ export async function transcribe(videoPath: string, opts: WhisperOptions = {}): 
       await rm(work, { recursive: true, force: true });
     }
   });
+}
+
+/** Writes a cache entry whole or not at all. */
+async function store(cacheFile: string, entry: object): Promise<void> {
+  const tmp = `${cacheFile}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(entry));
+  await rename(tmp, cacheFile);
+}
+
+/**
+ * Whether the file's clock has any of this video's audio more than CLOCK_SLACK_S from where the
+ * track alone puts it. One decode, about five seconds for an hour and a quarter of audio, once
+ * per entry cached by an earlier version.
+ */
+async function audioMoves(videoPath: string): Promise<boolean> {
+  const { stdout } = await promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'error', '-i', videoPath, ...HEARD, '-f', 'framecrc', '-'], { maxBuffer: 1 << 28 });
+  const added = silencesOnFileClock(parseFrames(stdout, HEARD_HZ), HEARD_HZ).reduce((n, s) => n + s.samples, 0);
+  return added > CLOCK_SLACK_S * HEARD_HZ;
 }
 
 /** A piece of audio whisper decodes in one go: under its 30 s window, cut where nobody speaks. */

@@ -36,6 +36,17 @@
   fade at the end of a clip, and a voice track shorter than the video could cut the sound short.
   In the separate sound file written beside an overlay, and for a video with no audio track, the
   sounds after the first could be missing, on every run for some arrangements.
+- **A video whose sound starts after its picture, or leaves a stretch out** (a screen recording,
+  a clip cut out of a longer one). cinecap read such an audio track as if it began with the file
+  and ran on without a break. Captions came early by the delay, the sounds were out of step with
+  the picture, and the last of them could be missing. Words, captions, sounds and voice are now
+  all timed on the file's clock. Only silence is ever added: audio that is in place comes out
+  sample for sample as before, and a track whose timestamps drift is left whole. A transcript
+  cached by an earlier version is checked once, in a few seconds, and the video is heard again
+  only if its times were off by more than 50 ms. A timeline saved from such a video keeps its old
+  times until the video is captioned again.
+- A burn that starts partway into a Matroska file no longer comes out a few milliseconds short
+  of sound.
 
 ## 0.3.0 (2026-12-22)
 

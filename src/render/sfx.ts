@@ -5,6 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ON_FILE_CLOCK } from '../core/audio.js';
 import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
 import { arrangeSound, soundGroups, type SourceLevels } from './sound-director.js';
@@ -531,7 +532,7 @@ export function sfxMix(
     });
   });
   const voice: string[] = [];
-  const leveled = fmt + (voiceDb ? `,volume=${voiceDb.toFixed(2)}dB` : '');
+  const level = voiceDb ? `,volume=${voiceDb.toFixed(2)}dB` : '';
   const mixIns: string[] = [];
   const seconds = o.durMs / 1000;
   // amix takes its clock from its first input and loses it when that input ends before the others
@@ -539,10 +540,14 @@ export function sfxMix(
   // below, which work by timestamp, misfire (no fade at the cut, sounds silenced, a wrong length).
   // So each mix gets a first input that outlasts the clip: a padded voice here, silence below.
   if (o.voice && !o.stem) {
+    // amix also lines its inputs up sample for sample from their first frame, whatever their
+    // timestamps say. The sounds are timed on the file's clock, so the voice is put on it first.
+    // That comes after the format, not before: ffmpeg then still converts the sample rate where
+    // it always did, ahead of the cut a seek makes, and a voice that is in place is untouched.
     // A track that gives no frame at all (an empty one, a preview that starts after the audio has
     // ended) leaves apad nothing to count from, and its padding comes without timestamps: those
     // frames, and only those, get their sample count. A frame that has a time keeps it.
-    voice.push(`[${o.voice}]${leveled},apad=whole_dur=${(seconds + 1).toFixed(3)},${STAMP_UNTIMED}[voice]`);
+    voice.push(`[${o.voice}]${fmt},${ON_FILE_CLOCK}${level},apad=whole_dur=${(seconds + 1).toFixed(3)},${STAMP_UNTIMED}[voice]`);
     mixIns.push('[voice]');
   }
   if (labels.length) {

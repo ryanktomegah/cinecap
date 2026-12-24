@@ -20,6 +20,13 @@ per word. Public API (`src/speech/index.ts`):
 ### Pipeline
 
 1. **Audio**: `ffmpeg -vn -map 0:a:0 -ac 1 -ar 16000 -c:a pcm_s16le` into a temp dir (deleted afterwards).
+   The same command lists where the file's clock has each frame (`-f framecrc`), and the samples
+   are put on that clock, the one the picture is on, so a word's time is the time of the picture
+   it is said under. Only silence is added: before a track that starts after its file (a screen
+   recording, a clip cut out of a longer one), and where the track's timestamps skip a tenth of a
+   second or more. Timestamps that drift against the samples, wobble or fall back change nothing,
+   and no sample is dropped or stretched (`core/audio.ts`; the sound mix reads the voice by the
+   same rule).
 2. **Model**: `ggml-<name>.bin` from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/`
    into `~/.cache/cinecap/models` (override with `cacheDir` or `$CINECAP_CACHE_DIR`). Streamed to a
    `.part` file with progress on stderr, size-checked against `content-length`, then renamed into
@@ -51,7 +58,10 @@ per word. Public API (`src/speech/index.ts`):
 5. **Cache**: `~/.cache/cinecap/transcripts/<key>.json`, key = sha256(size + first 4 MB + last 4 MB of the
    file + model + language + vocab prompt + `PIPELINE_VERSION`). --fix never touches the
    cache: fixes are applied to the cached result on every run, so changing them is instant. Bump `PIPELINE_VERSION` whenever flags or
-   post-processing change.
+   post-processing change. An entry records the clock its times are on (`"clock": "file"`). One
+   from before that was recorded counts from the first audio sample: on its first use the audio's
+   timestamps are read once (a few seconds for an hour of audio), and the entry is kept unless
+   the file's clock would move its times by more than 50 ms, in which case the video is heard again.
 
 ### whisper-cli flags and why
 
