@@ -225,7 +225,7 @@ export function bundledSfxDir(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i++) {
     const candidate = join(dir, 'assets', 'sfx');
-    if (existsSync(join(candidate, 'pop.flac'))) return candidate;
+    if (existsSync(join(candidate, 'pop.ogg'))) return candidate;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -268,6 +268,18 @@ export function sfxFiles(dir?: string): Record<string, string[][]> {
   return out;
 }
 
+/**
+ * The recipe that answers to `kind` in this folder. A kit may hold only named variants of a sound
+ * (`open.air`, no `open`), and a saved timeline may name one from another kit: play the plain
+ * sound, else the first variant, rather than nothing.
+ */
+export function recipeFor(files: Record<string, string[][]>, kind: string): string {
+  if (Object.hasOwn(files, kind)) return kind;
+  const family = kind.split('.')[0]!;
+  if (Object.hasOwn(files, family)) return family;
+  return Object.keys(files).filter((k) => k.startsWith(family + '.')).sort()[0] ?? kind;
+}
+
 export interface SoundInfo {
   /** When the file is loudest (50 ms window), ms from its start. */
   peakMs: number;
@@ -304,9 +316,15 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
   const names = new Set(Object.keys(files));
   const families = new Set([...names].map((n) => n.split('.')[0]!));
   const levels = hasSource && sfx ? await measureSource(ffmpeg, timeline.video.path) : { voiceDb: 0, momentary: [] };
-  const cues = sfx ? arrangeSound(timeline, sfxCues(timeline, families), names, levels) : [];
+  const candidates = sfx ? sfxCues(timeline, families) : [];
+  // Openings differ a lot in how long they climb: measure them before choosing one.
+  const climbing = candidates.some((c) => c.kind === 'open') ? [...names].filter((k) => k.split('.')[0] === 'open') : [];
+  const measured = await analyzeSounds(ffmpeg, climbing.flatMap((k) => files[k]![0] ?? []));
+  const climbs = Object.fromEntries(climbing.map((k) => [k, Math.max(0, ...files[k]![0]!.map((f) => measured[f]!.peakMs))]));
+  const cues = sfx ? arrangeSound(timeline, candidates, names, levels, climbs)
+    .map((c) => ({ ...c, kind: recipeFor(files, c.kind) })) : [];
   if (sfxDb != null && (!Number.isFinite(sfxDb) || sfxDb < -24 || sfxDb > 6)) throw new Error('sfxDb must be between -24 and 6');
-  const info = await analyzeSounds(ffmpeg, cues.flatMap((cue) => files[cue.kind]?.flat() ?? []));
+  const info = { ...measured, ...await analyzeSounds(ffmpeg, cues.flatMap((cue) => files[cue.kind]?.flat() ?? []).filter((f) => !measured[f])) };
   // A long custom rise may move the actual impact past the word. Protect that
   // moment from automatic ticks too. Explicitly placed words always win.
   const directed = timeline.groups.some((g) => g.words.some((w) => w.sound));

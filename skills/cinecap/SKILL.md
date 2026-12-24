@@ -242,8 +242,8 @@ readable, face-clear caption. Never approve a face collision to make text bigger
 | `--sfx [folder]` | Adaptive effects from the bundled kit or a local folder. Use named variants like `open.air.wav`. |
 | `--sound-take <n>` | Repeatable arrangement independent of captions. Audition with `cinecap sound timeline.json --sound-take 1 -o take.wav` and read the cue list from stdout. |
 | `--sfx-db <dB>` | Trim effects from −24 to +6 dB. |
-| `--sfx-palette <name>` | `tactile`: mostly key taps, typing and camera shutters, with a rise only at the opening. `cinematic`: the wider range. |
-| `--sfx-density <1-3>` | More sound cues, without turning the mix up. |
+| `--sfx-palette <name>` | `tactile` (default): mostly key taps, typing and camera shutters, with a rise only at the opening. `cinematic`: the wider range. |
+| `--sfx-density <1-3>` | How full the arrangement is, without turning the mix up. Default 2.6 (1 with `cinematic`). |
 | `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
 | `--accent yellow` (or a hex) | Key-word / karaoke highlight colour instead of the one picked from the footage |
 

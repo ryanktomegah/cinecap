@@ -217,8 +217,8 @@ cinecap caption talk.mp4 --visual-director --timeline directed.json -o directed.
 | `--fx <list>` | key-word effects. **`auto` (default):** an editor mixes them by meaning, keeping one look for the whole video: a punchline inverts (the picture's negative inside the letters), a number gets a bar, a question glitches, a key word that ends an ordinary sentence may get a bar or a glitch; asides get none. Each effect at most twice in any 30 s, never twice in a row, accents at least 4 s apart. The choice is written to each word's `fx` in the timeline JSON, so you can change it by hand and `cinecap render`. `none`: no effects. A list (`invert,bar,glitch`, `all`): those effects on every key word |
 | `--sfx [folder]` | Choose sound effects using speech rhythm, phrase endings, pauses and source levels. Use the built-in kit or a local sound folder. |
 | `--sound-take <n>` | Try another repeatable arrangement without changing the picture. Starts at 0 and enables sound effects. |
-| `--sfx-palette <name>` | `tactile` prioritizes key taps, typing and camera shutters, reserving rises for the opening. Supply a kit with these recordings. `cinematic` uses the usual range of effects. |
-| `--sfx-density <factor>` | Aim for 1 to 3 times the standard number of sound cues. Defaults to 1. Enables effects. |
+| `--sfx-palette <name>` | `tactile` (default): mostly key taps, typing and camera shutters, with a rise only at the opening. `cinematic`: the wider range, with rises, whooshes and impacts throughout. |
+| `--sfx-density <factor>` | How full the arrangement is, from 1 (sparse) to 3. Defaults to 2.6, or 1 with the `cinematic` palette. Enables effects. |
 | `--sfx-db <dB>` | Adjust the effects from −24 to +6 dB relative to the automatic mix. Enables sound effects. |
 | `--avoid` | what captions keep clear of besides faces: `text`, `objects`, `salient` (comma list), `all` or `none` |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
@@ -229,7 +229,7 @@ cinecap caption talk.mp4 --visual-director --timeline directed.json -o directed.
 
 ### Sound effects
 
-`--sfx` adds sound effects timed to the captions: a hook to open and one to close, a few accents on the moments that carry feeling, and a quiet typing texture on highlighted words. There is no music: cinecap adds effects only, and leaves any music to you.
+`--sfx` adds sound effects timed to the captions: a rise to open, then key taps, typing and camera shutters on the words that matter, with a few impacts. The 136 built-in sounds were generated with OpenAI and edited for cinecap ([credits](assets/sfx/CREDITS.md)). There is no music: cinecap adds effects only, and leaves any music to you.
 
 Save a timeline once. Compare audio takes as WAV files, then render the one you like.
 
@@ -248,7 +248,7 @@ cinecap mix talk.mp4 --sfx ./sounds --sfx-density 2.5 --timeline edit.json -o ed
 cinecap sound edit.json --sound-take 1 -o alternate.wav > cues.json
 ```
 
-Raise `--sfx-density` to add detail without turning up the whole mix. The director
+`--sfx-density` adds or removes detail without changing the level of the mix. The director
 prioritizes key words, contrasts, pauses and returns, then adds supporting layers
 to isolated sounds. Quiet passages, sparse kits and tight timing can limit the
 count. The saved timeline stores this setting as `style.sfxDensity`. Explicit
@@ -260,8 +260,8 @@ It uses English and French word rules, so it can miss implied meaning. Each auto
 layer carries its decision in the audition JSON's `reason` field. A timed lift, impact and
 decay can share a word. Short effects can move slightly across the stereo field.
 
-For a list with three spaced clauses, add `shutter.wav` to enable accelerating shutter
-clicks. Optional `texture.rotor` and `shutter.stop` files add a low layer and a release.
+A list with three spaced clauses speeds up into a run of shutter clicks. In your own kit,
+`shutter.wav` enables it; `texture.rotor` and `shutter.stop` add a low layer and a release.
 Other optional names include `cash`, `count.drawer`, `texture.rise`, `hit.boom`,
 `hit.ring`, `hit.tail`, `hit.press`, `text.lock` and `suspend.pull`. Missing layers
 are skipped or replaced with compatible sounds from the same folder.
@@ -284,8 +284,9 @@ play with `hit.wav` and share its gain budget. The folder can also contain `clos
 `whoosh`, `pop`, `text`, `typeline`, `count`, `suspend`, `resolve` and `lift`.
 The previous CC0 sounds are in `assets/sfx/classic`.
 
-**Direct a word yourself.** Set a word's `"sound": "open.air"` or another exact recipe
-name in the timeline to take over the main cues. Set `style.sfxText` to `false` to silence
+**Direct a word yourself.** Set a word's `"sound": "open.air"` or another recipe name
+in the timeline to take over the main cues. A name the kit doesn't have plays the closest
+sound of the same family. Set `style.sfxText` to `false` to silence
 automatic ticks and typing too. Save `style.soundTake` and `style.sfxDb` in the JSON to
 keep your choices across renders.
 

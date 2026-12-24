@@ -148,11 +148,11 @@ program
   .option('--fx <list>', 'key-word effects. auto (default outside visual direction): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
-  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+  .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
     return name;
   })
-  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
+  .option('--sfx-density <factor>', '1 to 3: how many sound cues, preserving speech gaps (default 2.6; 1 with cinematic)', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
@@ -327,11 +327,11 @@ program
   .requiredOption('-o, --output <file>', 'output .wav')
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
-  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+  .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
     return name;
   })
-  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
+  .option('--sfx-density <factor>', '1 to 3: how many sound cues, preserving speech gaps (default 2.6; 1 with cinematic)', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .action(async (path: string, o: Record<string, any>) => {
     const timeline = JSON.parse(await readFile(resolve(path), 'utf8')) as Timeline;
@@ -350,11 +350,11 @@ program
   .requiredOption('-o, --output <file>', 'output video')
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
-  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+  .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
     return name;
   })
-  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
+  .option('--sfx-density <factor>', '1 to 3: how many sound cues, preserving speech gaps (default 2.6; 1 with cinematic)', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--overlay', 'transparent overlay instead of burn-in')
   .option('--font-file <path>', 'extra font file or folder (repeatable)', collect, [] as string[])
@@ -444,11 +444,11 @@ program
   .addOption(new Option('--pace <pace>', 'attention: the look changes every caption or two (1.5 to 3.5 s, longer for looks that need it); calm: passages of 4 to 11 s').choices(['attention', 'calm']).default('attention'))
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
-  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+  .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
     return name;
   })
-  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
+  .option('--sfx-density <factor>', '1 to 3: how many sound cues, preserving speech gaps (default 2.6; 1 with cinematic)', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--timeline <file>', 'also write the timeline JSON: the mix is one edit, editable and replayable with cinecap render')
   .option('--open <look>', 'the look that opens the video (default: hero, else cascade; karaoke never opens unless named here)')

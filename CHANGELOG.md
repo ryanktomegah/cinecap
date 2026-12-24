@@ -7,9 +7,14 @@
   numbers, prices, danger, camera words, pauses and a closing question, and layers sounds on them.
   A spoken list can speed up into a run of camera shutters. Each choice says why in the `reason`
   field of the cue JSON.
-- **`--sfx-palette tactile`.** Mostly key taps, typing and camera shutters, with a rise only at the
-  opening. `cinematic` stays the default.
-- **`--sfx-density 1` to `3`.** More sound cues without a louder mix.
+- **A new built-in sound kit.** 136 sounds (keys, typing, camera shutters, impacts, fifteen openings
+  and more) replace the 32 synthesized ones. They were generated with OpenAI, then edited for
+  cinecap; see `assets/sfx/CREDITS.md`. `scripts/synthesize-sfx.mjs` is gone with the old set.
+- **`--sfx-palette`.** `tactile`, the default, is mostly key taps, typing and camera shutters, with a
+  rise only at the opening. This also changes timelines saved without a palette and your own sound
+  folders; `--sfx-palette cinematic` brings back the wider arrangement of 0.3.0.
+- **`--sfx-density 1` to `3`.** How full the arrangement is, without a louder mix. Plain `--sfx` now
+  gives the full design (2.6); the `cinematic` palette keeps 1.
 - **`cinecap mix` takes the sound options** (`--sfx`, `--sfx-palette`, `--sfx-density`, `--sfx-db`,
   `--sound-take`).
 
@@ -18,6 +23,10 @@
   saved timelines, and moves or stacks a caption that the person would hide. `--depth off` is
   refused, and a missing mask stops the export. The first render of a video takes longer for it.
 - Short clicks are no longer quieter than long sounds at the same setting.
+- A word directed with a sound the kit doesn't have (`"sound": "open"`, or a name from the old kit)
+  plays the closest sound of the same family instead of nothing.
+- An opening sound is chosen among those with time to climb before their word, so it no longer
+  peaks late when the first words come early.
 
 ### Fixed
 - `cinecap mix`: one fast opening phrase no longer leaves the whole video in a single look.

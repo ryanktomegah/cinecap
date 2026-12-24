@@ -6,6 +6,9 @@ import { LEAD_MS, wordAppearMs } from './animate.js';
 import { enrichFoley, planFoley, relativeLevel, tactileFoley } from './foley.js';
 import type { SfxCue } from './sfx.js';
 
+/** How full the default (tactile) arrangement is: one command gives the whole design, with no option to know. */
+export const TACTILE_DENSITY = 2.6;
+
 export interface SourceLevels {
   voiceDb: number;
   /** Momentary LUFS, 400 ms trailing windows on a 100 ms grid. */
@@ -58,7 +61,10 @@ function gestures(lines: ReturnType<typeof phrase>[]): string[] {
   return ['swell', 'air', 'pulse'];
 }
 
-export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Set<string>, levels: SourceLevels): SfxCue[] {
+/** `climbs`: how long each opening takes to reach its peak, in ms. */
+export function arrangeSound(
+  timeline: Timeline, candidates: SfxCue[], names: Set<string>, levels: SourceLevels, climbs: Record<string, number> = {},
+): SfxCue[] {
   const groups = soundGroups(timeline);
   if (!groups.length || groups.some((g) => g.words.some((w) => w.sound))) return candidates;
   const lines = groups.map((g, i) => phrase(g, groups[i + 1], levels));
@@ -86,17 +92,22 @@ export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Se
   const response = (p: typeof last) => p.question ? 'suspend' : p.stat ? 'count' : p.pause > 350 ? 'lift' : 'resolve';
   for (const c of candidates) {
     if (c.kind === 'open') {
-      const choices = [...new Set([...preferred, ...options('open')])];
-      const offset = Math.floor(tieHash(seed, preferred.join('|')) * (preferred.length || choices.length));
-      const kind = choices[(offset + take) % choices.length]!;
       // Let an aside pass before the first entry. A question hangs on its keyword.
       const anchor = opening.find((p) => p.question) ?? opening.find((p) => !p.introduction && !p.aside && !/\b(you know|i mean|tu sais)\b/i.test(p.text));
       if (!anchor && (lines[0]!.aside || lines[0]!.introduction)) continue;
       const introduction = lines[0]!.introduction;
       // In a personal introduction, leave both the name and the first statement
       // clear. Let the swell resolve in the breath after it when there is room.
-      const land = introduction && anchor && anchor.pause >= 350 ? anchor.end + 120
+      const landing = (kind: string) => introduction && anchor && anchor.pause >= 350 ? anchor.end + 120
         : anchor && kind !== 'open.door' && kind !== 'open.stomp' ? anchor.atMs : c.atMs;
+      // A long rise over an early word would peak after it, on top of the next sound.
+      const fits = (kind: string) => (climbs[kind] ?? 0) <= landing(kind);
+      const every = [...new Set([...preferred, ...options('open')])];
+      const choices = every.some(fits) ? every.filter(fits) : every;
+      const first = choices.filter((k) => preferred.includes(k)).length;
+      const offset = Math.floor(tieHash(seed, preferred.join('|')) * (first || choices.length));
+      const kind = choices[(offset + take) % choices.length]!;
+      const land = landing(kind);
       const gain = introduction ? 0.48 : anchor?.question ? 0.72 : 1;
       if (available(land, 850)) out.push({ ...c, kind, atMs: land, gain });
     } else if (c.kind === 'close') {
@@ -146,7 +157,9 @@ export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Se
   const standard = out.filter((c) => c === close || !close || Math.abs(c.atMs - close.atMs) >= 1100)
     .sort((a, b) => a.atMs - b.atMs)
     .map((c) => c.reason || c.kind === 'open' || c.kind.includes('.') ? c : vary(c));
-  const rich = enrichFoley(standard, groups, names, levels, timeline.style.sfxDensity ?? 1, timeline.style.sfxText !== false, take);
-  return timeline.style.sfxPalette === 'tactile' && timeline.style.sfxText !== false
+  const cinematic = timeline.style.sfxPalette === 'cinematic';
+  const density = timeline.style.sfxDensity ?? (cinematic ? 1 : TACTILE_DENSITY);
+  const rich = enrichFoley(standard, groups, names, levels, density, timeline.style.sfxText !== false, take);
+  return !cinematic && timeline.style.sfxText !== false
     ? tactileFoley(rich, names, take) : rich;
 }

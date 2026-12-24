@@ -325,16 +325,16 @@ export interface StyleOptions {
   fxAuto?: boolean;
   fx?: Array<'invert' | 'bar' | 'glitch'>;
   /**
-   * Key-word sounds (see render/sfx.ts): true for the bundled set, or a folder holding
-   * whoosh, glitch, hit and pop sound files. Burn mixes them under the voice; overlays write a
+   * Key-word sounds (see render/sfx.ts): true for the bundled set, or a folder of
+   * sound files named after what they do (open.air, type, shutter, hit…). Burn mixes them under the voice; overlays write a
    * separate <output>.sound.wav stem. [off]
    */
   sfx?: boolean | string;
   /** Effects trim in dB relative to the automatic mix. [0] */
   sfxDb?: number;
-  /** Target cue count relative to standard direction (1–3). Does not raise the master. */
+  /** Target cue count relative to standard direction (1–3). Does not raise the master. [2.6; 1 with the cinematic palette] */
   sfxDensity?: number;
-  /** Mechanical key and camera accents, with a single opening rise. */
+  /** tactile: keys, taps and camera shutters, with a single opening rise. cinematic: the wider range. [tactile] */
   sfxPalette?: 'cinematic' | 'tactile';
   /** Select an alternate sound arrangement independently of the visual seed. */
   soundTake?: number;

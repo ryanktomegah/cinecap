@@ -3,7 +3,7 @@ import { wordAppearMs } from './animate.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { MIN_GAP_MS, bundledSfxDir, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays } from './sfx.js';
+import { MIN_GAP_MS, bundledSfxDir, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays } from './sfx.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +40,7 @@ describe('key-word sounds', () => {
 
   it('mixes the voice and delayed sounds without normalising the voice down', () => {
     const files = sfxFiles(bundledSfxDir());
-    expect(Object.keys(files)).toEqual(expect.arrayContaining(['glitch', 'hit', 'pop', 'whoosh', 'open', 'close', 'text', 'type']));
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(['glitch', 'hit', 'pop', 'whoosh', 'open.swell', 'close', 'text', 'type', 'shutter']));
     expect(Object.keys(sfxFiles(join(bundledSfxDir(), 'classic'))).sort()).toEqual(['glitch', 'hit', 'pop', 'whoosh']);
     const m = sfxMix(
       [{ atMs: 500, kind: 'hit', gain: 1 }, { atMs: 2500, kind: 'hit', gain: 1 }, { atMs: 9000, kind: 'pop', gain: 1 }],
@@ -272,7 +272,8 @@ describe('key-word sounds', () => {
 describe('sound direction', () => {
   const levels = { voiceDb: 0, momentary: [] };
   const kit = new Set(Object.keys(sfxFiles(bundledSfxDir())));
-  const plan = (t: Timeline) => arrangeSound(t, sfxCues(t, kit), kit, levels);
+  const families = new Set([...kit].map((k) => k.split('.')[0]!));
+  const plan = (t: Timeline) => arrangeSound(t, sfxCues(t, families), kit, levels);
   const clip = (text: string) => {
     const t = timeline([
       group(0, [word(500, { text })]),
@@ -287,13 +288,75 @@ describe('sound direction', () => {
     const q = clip('Why?');
     const original = structuredClone(q);
     const first = plan(q);
-    expect(first[0]!.kind).toMatch(/^open\.(air|hush|pulse)$/);
-    expect(plan(clip('50%'))[0]!.kind).toMatch(/^open\.(ratchet|machine|twice)$/);
+    const opening = (cues: typeof first) => cues.find((c) => c.kind.startsWith('open'))!.kind;
+    expect(opening(first)).toMatch(/^open\.(air|hush|pulse)$/);
+    expect(opening(plan(clip('50%')))).toMatch(/^open\.(ratchet|machine|twice)$/);
     expect(plan(q)).toEqual(first);
     expect(q).toEqual(original);
     q.style.soundTake = 1;
-    expect(plan(q)[0]!.kind).not.toBe(first[0]!.kind);
+    expect(opening(plan(q))).not.toBe(opening(first));
     expect(q.groups).toEqual(original.groups);
+  });
+
+  it('opens with a rise that has time to climb before its word', () => {
+    const t = clip('50%');
+    const land = plan(t).find((c) => c.kind.startsWith('open'))!.atMs;
+    const climbs = { 'open.machine': land + 900, 'open.twice': land + 80, 'open.ratchet': land };
+    const kinds = new Set<string>();
+    for (let take = 0; take < 40; take++) {
+      t.style.soundTake = take;
+      const open = arrangeSound(t, sfxCues(t, families), kit, levels, climbs).find((c) => c.kind.startsWith('open'))!;
+      kinds.add(open.kind);
+    }
+    expect(kinds).not.toContain('open.machine');
+    expect(kinds).not.toContain('open.twice');
+    expect(kinds).toContain('open.ratchet');
+    expect(kinds.size).toBeGreaterThan(5); // still a different opening per take
+    // Nothing fits: keep the choice and let the mixer hold it back, rather than open on silence.
+    const all = Object.fromEntries([...kit].map((k) => [k, 60000]));
+    expect(arrangeSound(t, sfxCues(t, families), kit, levels, all).some((c) => c.kind.startsWith('open'))).toBe(true);
+  });
+
+  it('finds the closest recipe for a word directed with a name this kit does not have', () => {
+    const files = sfxFiles(bundledSfxDir());
+    expect(recipeFor(files, 'open.air')).toBe('open.air');
+    // Every name the 0.3.0 kit had must still play in a saved timeline.
+    for (const k of ['close', 'close.ring', 'close.shut', 'count', 'glitch', 'glitch.reverse', 'hit', 'hit.snap', 'lift',
+      'lift.roll', 'open', 'open.air', 'open.bloom', 'open.hush', 'open.machine', 'open.pulse', 'open.ratchet', 'open.stomp',
+      'open.swell', 'open.twice', 'pop', 'resolve', 'resolve.felt', 'suspend', 'text', 'text.felt', 'text.paper', 'type',
+      'type.reel', 'whoosh', 'whoosh.soft', 'typeline', 'cash']) {
+      const kind = recipeFor(files, k);
+      expect(files[kind], k).toBeDefined();
+      expect(kind.split('.')[0]).toBe(k.split('.')[0]);
+    }
+    expect(recipeFor(files, 'laser')).toBe('laser');
+    expect(recipeFor(files, 'constructor')).toBe('constructor');
+  });
+
+  it('ships every sound the default arrangement asks for', () => {
+    // A kit without these still plays, but thinner: the director skips the roles it cannot fill.
+    for (const k of ['type', 'typeline', 'text', 'text.lock', 'text.solid', 'shutter', 'text.cam', 'shutter.stop',
+      'hit', 'hit.clasp', 'hit.press', 'hit.ring', 'whoosh.slice', 'open.swell', 'texture.rotor']) expect(kit, k).toContain(k);
+  });
+
+  it('plays mostly keys, taps and shutters by default, with one rise at the start', () => {
+    const t = timeline(Array.from({ length: 60 }, (_, i) =>
+      group(i, [word(500 + i * 900, { text: ['people', 'but', 'the', 'money', 'story.'][i % 5]!, tier: i % 2 ? 'normal' : 'key' })])), undefined);
+    t.video.durationMs = 56000;
+    const full = plan(t);
+    for (const density of [1, 2.6]) {
+      t.style.sfxDensity = density;
+      const cues = plan(t);
+      if (density === 2.6) expect(cues).toEqual(full); // the plain command is the full design
+      else expect(cues.length).toBeLessThan(full.length);
+      expect(cues.length).toBeGreaterThan(8);
+      expect(cues.every((c) => kit.has(c.kind))).toBe(true);
+      expect(cues.filter((c) => /^(text|type|typeline|shutter)(\.|$)/.test(c.kind)).length).toBeGreaterThan(cues.length * 0.7);
+      expect(cues.filter((c) => c.kind.startsWith('open')).length).toBe(1);
+      expect(cues.filter((c) => c.atMs >= 4000 && /^(lift|open|suspend|tension)/.test(c.kind))).toEqual([]);
+      // Several different contacts, not one tick on a loop.
+      expect(new Set(cues.map((c) => c.kind)).size).toBeGreaterThan(5);
+    }
   });
 
   it('reads named variants as distinct recipes, including separate layers and numbered takes', () => {
@@ -349,6 +412,7 @@ describe('automatic foley', () => {
     const words = text.split(' ').map((text, i) => word(500 + i * spacing, { text }));
     const t = timeline(words.map((w, i) => group(i, [w])), undefined);
     t.video.durationMs = words.at(-1)!.endMs + 300;
+    t.style.sfxPalette = 'cinematic';
     return t;
   }
   const plan = (t: Timeline, names = kit, momentary: number[] = []) =>
