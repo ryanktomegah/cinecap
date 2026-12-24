@@ -44,6 +44,8 @@ const LAYER_GAIN = 0.6;
 const NORM_DBFS = -19;
 /** Sounds are cut after this long (a ringing tail would sit under the next line). */
 const MAX_SOUND_S = 8;
+/** Gives a frame that carries no timestamp the count of the samples before it; others pass as they are. */
+const STAMP_UNTIMED = "asetpts='if(isnan(PTS),round(N/SR/TB),PTS)'";
 /** How long past the cut the effects' clock runs: longer than any sound, also one played slower. */
 const CLOCK_TAIL_S = 2 * MAX_SOUND_S;
 /**
@@ -537,7 +539,10 @@ export function sfxMix(
   // below, which work by timestamp, misfire (no fade at the cut, sounds silenced, a wrong length).
   // So each mix gets a first input that outlasts the clip: a padded voice here, silence below.
   if (o.voice && !o.stem) {
-    voice.push(`[${o.voice}]${leveled},apad=whole_dur=${(seconds + 1).toFixed(3)}[voice]`);
+    // A track that gives no frame at all (an empty one, a preview that starts after the audio has
+    // ended) leaves apad nothing to count from, and its padding comes without timestamps: those
+    // frames, and only those, get their sample count. A frame that has a time keeps it.
+    voice.push(`[${o.voice}]${leveled},apad=whole_dur=${(seconds + 1).toFixed(3)},${STAMP_UNTIMED}[voice]`);
     mixIns.push('[voice]');
   }
   if (labels.length) {
