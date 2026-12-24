@@ -3,6 +3,7 @@
 import type { LaidOutGroup, Timeline } from '../core/types.js';
 import { tieHash } from '../speech/director.js';
 import { LEAD_MS, wordAppearMs } from './animate.js';
+import { enrichFoley, planFoley, relativeLevel, tactileFoley } from './foley.js';
 import type { SfxCue } from './sfx.js';
 
 export interface SourceLevels {
@@ -30,8 +31,7 @@ function phrase(g: LaidOutGroup, next: LaidOutGroup | undefined, levels: SourceL
   const rate = g.words.length * 1000 / Math.max(400, last.endMs - first.startMs);
   const atMs = Math.max(0, Math.round(wordAppearMs(anchor, g)));
   const center = (anchor.startMs + anchor.endMs) / 2;
-  const loudness = levels.momentary[Math.floor(center / 100) + 1];
-  const relative = loudness == null ? 0 : loudness + levels.voiceDb + 16;
+  const relative = relativeLevel(levels, center);
   const question = g.treatment === 'question' || /\?/.test(text);
   const stat = g.treatment === 'stat' || /\d|%/.test(text);
   const stop = /[.!?…]["”’»)]*$/.test(text);
@@ -72,7 +72,7 @@ export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Se
   if (!opening.length) opening.push(lines[0]!);
   const preferred = gestures(opening).map((x) => 'open.' + x).filter((k) => names.has(k));
   const last = lines.at(-1)!;
-  const out: SfxCue[] = [];
+  const out = planFoley(groups, names, levels, timeline.style.sfxText !== false, take);
   const available = (at: number, gap: number) => out.every((c) => Math.abs(c.atMs - at) >= gap);
   const count = new Map<string, number>();
   function vary(c: SfxCue) {
@@ -98,7 +98,7 @@ export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Se
       const land = introduction && anchor && anchor.pause >= 350 ? anchor.end + 120
         : anchor && kind !== 'open.door' && kind !== 'open.stomp' ? anchor.atMs : c.atMs;
       const gain = introduction ? 0.48 : anchor?.question ? 0.72 : 1;
-      out.push({ ...c, kind, atMs: land, gain });
+      if (available(land, 850)) out.push({ ...c, kind, atMs: land, gain });
     } else if (c.kind === 'close') {
       // Unfinished thoughts get an open ending. Never force two hooks on a short clip.
       if (available(c.atMs, 2600) && (last.stop || last.score >= 2 || last.question)) {
@@ -122,7 +122,7 @@ export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Se
   // Give the strongest unscored turns a response. A sentence that opens a
   // long silence can breathe. Never fill the pause with metronomic ticks.
   for (const p of [...lines].sort((a, b) => b.score - a.score)) {
-    if (p.introduction || p.aside || p.score < 3 || !available(p.atMs, 4200)) continue;
+    if (p.relative < -9 || p.introduction || p.aside || p.score < 3 || !available(p.atMs, 4200)) continue;
     const kind = response(p);
     if (options(kind).length) out.push({ atMs: p.atMs, kind, gain: p.relative < -3 ? 0.46 : 0.73 });
   }
@@ -136,11 +136,17 @@ export function arrangeSound(timeline: Timeline, candidates: SfxCue[], names: Se
     if (p.introduction || p.aside || p.relative < -9 || !available(c.atMs, gap)) continue;
     if (p.score < 2 && tieHash(seed + take, p.text) < 0.38) continue;
     const db = Math.max(-6, Math.min(2, p.relative * 0.65));
-    out.push({ ...c, gain: c.gain * 10 ** (db / 20) });
+    // Reserve shutters for a camera or a spoken list. A generic click can
+    // still fill this slot when the candidate generator suggested a shutter.
+    const kind = c.kind === 'shutter' ? 'text' : c.kind;
+    if (options(kind).length) out.push({ ...c, kind, gain: c.gain * 10 ** (db / 20) });
   }
   // Leave room for a final hit, including one that the scoring pass found.
   const close = out.find((c) => c.kind.split('.')[0] === 'close');
-  return out.filter((c) => c === close || !close || Math.abs(c.atMs - close.atMs) >= 1100)
+  const standard = out.filter((c) => c === close || !close || Math.abs(c.atMs - close.atMs) >= 1100)
     .sort((a, b) => a.atMs - b.atMs)
-    .map((c) => c.kind === 'open' || c.kind.includes('.') ? c : vary(c));
+    .map((c) => c.reason || c.kind === 'open' || c.kind.includes('.') ? c : vary(c));
+  const rich = enrichFoley(standard, groups, names, levels, timeline.style.sfxDensity ?? 1, timeline.style.sfxText !== false, take);
+  return timeline.style.sfxPalette === 'tactile' && timeline.style.sfxText !== false
+    ? tactileFoley(rich, names, take) : rich;
 }

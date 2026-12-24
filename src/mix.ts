@@ -2,7 +2,7 @@
 // the ends of sentences, each passage is read for what it is doing (how fast, a number, a
 // question, a short hard statement), and takes the look that suits it. One look is home and
 // keeps coming back; no look plays twice in a row; every chosen look gets its turn.
-import type { Word } from './core/types.js';
+import type { StyleOptions, Word } from './core/types.js';
 import { captionVideo, getTranscript, type CaptionJob } from './pipeline.js';
 import { PRESETS } from './presets.js';
 import { groupWords } from './speech/group.js';
@@ -309,6 +309,18 @@ export function directTurns(words: Word[], durationMs: number, looks: string[], 
       if (!best || cost < best.cost) best = { n, to: got.to, cost, why: reason };
     }
     if (!best) {
+      // A fast page can exceed a composition's word limit before its minimum
+      // duration. Keep only that page with the opener or previous look, then
+      // retry at the next boundary rather than giving up on the rest of the clip.
+      if (looks.length > 1 && beats.at(-1)!.endMs - beats[i]!.endMs >= TURN.minMs) {
+        const page = beats[i]!;
+        const look = prev ?? opener ?? looks[0]!;
+        if (prev) out.at(-1)!.words += page.words.length;
+        else out.push({ fromMs: page.startMs, toMs: 0, look, words: page.words.length, why: 'short opening phrase' });
+        shown.set(look, shown.get(look)! + beats[i + 1]!.startMs - page.startMs);
+        i++;
+        continue;
+      }
       // too little speech left for any look to take a turn: the last turn keeps it
       if (out.length) out[out.length - 1]!.words += beats.slice(i).reduce((c, b) => c + b.words.length, 0);
       else out.push({ fromMs: 0, toMs: durationMs, look: looks[0]!, words: words.length, why: 'the whole clip' });
@@ -363,6 +375,7 @@ export interface MixJob {
   open?: string;
   /** Also write the timeline here: the mix is one edit, editable and replayable. */
   timelineOut?: string;
+  sound?: Pick<StyleOptions, 'sfx' | 'soundTake' | 'sfxDb' | 'sfxDensity' | 'sfxPalette'>;
   log?: CaptionJob['log'];
 }
 
@@ -371,7 +384,7 @@ export async function mixVideo(job: MixJob): Promise<{ output: string; looks: st
   const base = { input: job.input, transcript: job.transcript, model: job.model, language: job.language, vocab: job.vocab };
   const { transcript } = await getTranscript(base);
   if (transcript.words.length === 0) throw new Error('No speech found in this video.');
-  const probe = await captionVideo({ ...base, preset: looks[0], fromMs: 0, toMs: 2000, style: { depth: 'off' }, log: () => {} }).catch(() => null);
+  const probe = await captionVideo({ ...base, preset: looks[0], fromMs: 0, toMs: 2000, style: { depth: 'always' }, log: () => {} }).catch(() => null);
   const durationMs = probe?.scene.video.durationMs ?? transcript.words[transcript.words.length - 1]!.endMs + 600;
   const words = transcript.words.filter((w) => w.startMs < durationMs);
   const plan: Turn[] = job.pace === 'calm'
@@ -381,7 +394,9 @@ export async function mixVideo(job: MixJob): Promise<{ output: string; looks: st
   for (const t of plan) count.set(t.look, (count.get(t.look) ?? 0) + 1);
   job.log?.('mix', `${plan.length} turns: ${[...count].map(([n, c]) => `${n} ${c}`).join(', ')}`);
   // One edit, one pass: every caption carries its own look in a single timeline.
+  const style = { ...job.sound, ...(job.seed == null ? {} : { seed: job.seed }) };
+  if (style.soundTake != null || style.sfxDb != null || style.sfxDensity != null || style.sfxPalette) style.sfx ??= true;
   await captionVideo({ ...base, output: job.output, timelineOut: job.timelineOut, mix: plan.map((t) => ({ fromMs: t.fromMs, toMs: t.toMs, preset: t.look })),
-    style: job.seed === undefined ? undefined : { seed: job.seed }, log: job.log });
+    style, log: job.log });
   return { output: job.output, looks, plan };
 }

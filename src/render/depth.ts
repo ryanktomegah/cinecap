@@ -65,6 +65,7 @@ export function depthStrength(plan: DepthPlan | undefined, g: LaidOutGroup, w: L
 /** Why a word can't go behind, whatever the matte says (null = it may). */
 export function depthBlocked(style: StyleOptions, w: LaidOutWord): string | null {
   if (w.depth !== 'behind') return 'layout keeps it in front';
+  if (style.depth === 'always') return null;
   if (style.depth === 'off') return "style.depth is 'off'";
   // A background box in front of a word that sits behind the speaker reads as broken layering:
   // that look stays in front. (A highlight pill is drawn on its word's layer, so it goes along.)
@@ -264,6 +265,11 @@ export function planDepth(timeline: Timeline, mattes: MatteSource, opts: PlanDep
   for (const j of jobs) {
     const maxC = j.cover.length ? Math.max(...j.cover) : 0;
     const p95 = percentile(j.cover, 0.95);
+    if (timeline.style.depth === 'always') {
+      if (j.missing) throw new Error('Missing speaker matte for caption ' + j.g.id);
+      plan.words[j.key] = { keys: [[j.from, 1]], maxCover: round3(maxC), p95Cover: round3(p95), decision: 'behind' };
+      continue;
+    }
     if (j.missing) {
       // Unknown coverage somewhere in the word's life: the cut would pop in at a span edge.
       plan.words[j.key] = { keys: [], maxCover: maxC, p95Cover: p95, decision: 'front (no matte)' };

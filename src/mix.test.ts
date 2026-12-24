@@ -158,6 +158,16 @@ describe('how a mix opens', () => {
   const words = speech(Array.from({ length: 20 }, (_, i) => [6 + ((i * 5) % 8), 300] as [number, number]));
   const duration = words[words.length - 1]!.endMs + 500;
 
+  it('keeps planning after an opening page too fast for a single block', () => {
+    const fast = speech([[15, 90], [9, 340], [7, 330], [10, 280], [9, 300]]);
+    const end = fast.at(-1)!.endMs + 500;
+    const plan = directTurns(fast, end, ['cascade', 'film', 'poster'], 'en', 14, 'cascade');
+    expect(plan[0]!.look).toBe('cascade');
+    expect(new Set(plan.map(turn => turn.look)).size).toBeGreaterThan(1);
+    expect(plan.reduce((n, turn) => n + turn.words, 0)).toBe(fast.length);
+    expect(plan.at(-1)!.toMs).toBe(end);
+  });
+
   it('opens with hero when hero is in the mix, whatever the first words are', () => {
     expect(directTurns(words, duration, ['karaoke', 'film', 'cascade', 'hero', 'headline'])[0]!.look).toBe('hero');
     expect(directTurns(words, duration, ['karaoke', 'film', 'cascade', 'hero', 'headline'], 'en', 5)[0]!.look).toBe('hero');

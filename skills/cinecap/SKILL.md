@@ -113,7 +113,7 @@ Skip this step when the user already named a look, or asked for a quick result w
 | `poster` | Talks, keynotes, bold statements. Thin white words and one heavy condensed word in a colour from the footage. |
 | `documentary`, `film`, `punch`, `karaoke` | Colour looks: key words in a colour picked from the footage (`--accent` to choose it). Run `cinecap presets` to see them all. |
 
-Every look can put its big key word behind the speaker (`--depth off` turns it off).
+Captions always pass behind the speaker, in every look: the person is never covered. This can't be turned off, and `--depth off` is refused.
 
 ### When the user will keep editing
 
@@ -225,7 +225,8 @@ readable, face-clear caption. Never approve a face collision to make text bigger
   cinecap render talk.timeline.json -o talk.captioned.mp4
   ```
 - **A different take of the per-caption variety:** add `--seed 2`, `--seed 3` and so on.
-- **A word should never go behind the speaker:** use `--depth off`.
+- **The speaker hides part of a word:** captions always pass behind the person, and cinecap already looks for free space. Move the caption with a position, or edit its box in the timeline.
+- **The first render is slow:** masking the speaker costs about 8 s of computing per second of caption, once. Test on a short part with `--from` and `--to`.
 
 ## Useful options
 
@@ -241,6 +242,8 @@ readable, face-clear caption. Never approve a face collision to make text bigger
 | `--sfx [folder]` | Adaptive effects from the bundled kit or a local folder. Use named variants like `open.air.wav`. |
 | `--sound-take <n>` | Repeatable arrangement independent of captions. Audition with `cinecap sound timeline.json --sound-take 1 -o take.wav` and read the cue list from stdout. |
 | `--sfx-db <dB>` | Trim effects from −24 to +6 dB. |
+| `--sfx-palette <name>` | `tactile`: mostly key taps, typing and camera shutters, with a rise only at the opening. `cinematic`: the wider range. |
+| `--sfx-density <1-3>` | More sound cues, without turning the mix up. |
 | `--ghost`, `--uppercase`, `--scale 1.2`, `--color "#FFD400"`, `--font1`, `--font2` | Style tweaks on top of a look |
 | `--accent yellow` (or a hex) | Key-word / karaoke highlight colour instead of the one picked from the footage |
 

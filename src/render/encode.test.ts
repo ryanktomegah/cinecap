@@ -15,12 +15,18 @@ import { auditionSound, ffmpegArgs, fpsRational, hasHardwareProRes, renderVideo,
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 
 // Vision's openMattes, as renderVideo imports it lazily when the timeline carries `mattes`.
-const vision = vi.hoisted(() => ({ openMattes: undefined as unknown }));
-vi.mock('../vision/index.js', () => ({
-  get openMattes() {
-    return vision.openMattes;
-  },
-}));
+const vision = vi.hoisted(() => ({ openMattes: null as unknown }));
+vi.mock('../vision/index.js', async () => {
+  const actual = await import('../vision/matte.js');
+  return {
+    // Synthetic testsrc2 has no person. Exercise real cache I/O and worker reads
+    // while replacing only the neural network with a deterministic empty mask.
+    computeMattes: (input: string, spans: Parameters<typeof actual.computeMattes>[1]) =>
+      actual.computeMattes(input, spans, { maxSide: 128, cacheDir: join(input, '..', 'masks'),
+        infer: async (_, w, h) => new Float32Array(w * h) }),
+    get openMattes() { return vision.openMattes === null ? actual.openMattes : vision.openMattes; },
+  };
+});
 
 describe('fpsRational', () => {
   it('keeps NTSC rates exact', () => {
@@ -77,7 +83,7 @@ describe.skipIf(!hasFfmpeg)('renderVideo (ffmpeg, synthetic 2 s clip)', () => {
     expect(progress.every((x, i) => i === 0 || x >= progress[i - 1]!)).toBe(true);
     expect(stats?.frames).toBe(60);
     expect(stats!.emptyFrames).toBeGreaterThan(0); // before 200 ms and after 1900 ms
-    expect(stats!.reusedFrames).toBeGreaterThan(0); // settled holds reuse pixels
+    expect(stats!.reusedFrames).toBe(0); // a still caption can cover a moving subject
   });
 
   it('meters a real source and renders the chosen take in burn, WAV and overlay modes', async () => {
@@ -150,9 +156,10 @@ describe.skipIf(!hasFfmpeg)('renderVideo (ffmpeg, synthetic 2 s clip)', () => {
     let stats: RenderStats | undefined;
     let plan: DepthPlan | undefined;
     await renderVideo(tl, { output: out, mode: 'overlay', fromMs: 900, toMs: 1100, mattes, onStats: (s) => (stats = s), onDepthPlan: (p) => (plan = p) });
-    expect(plan?.words[`${g.id}:${w.index}`]?.decision).toBe('front'); // half of "world" covered: legibility guard
-    // Force it behind to check the cut itself.
-    const forced = { ...tl, style: { ...tl.style, depthMaxCover: 1 } };
+    expect(plan?.words[`${g.id}:${w.index}`]?.decision).toBe('behind');
+    // A stale draft with both global and per-group depth disabled must still mask every word.
+    const forced = { ...base, style: { ...base.style, depth: 'off' as const },
+      groups: base.groups.map(g => ({ ...g, style: { ...g.style, depth: 'off' as const } })) };
     await renderVideo(forced, { output: out, mode: 'overlay', fromMs: 900, toMs: 1100, mattes, onStats: (s) => (stats = s), onDepthPlan: (p) => (plan = p) });
     expect(plan?.words[`${g.id}:${w.index}`]?.decision).toBe('behind');
     expect(stats!.reusedFrames).toBe(0);
@@ -200,6 +207,7 @@ describe.skipIf(!hasFfmpeg)('renderVideo (ffmpeg, synthetic 2 s clip)', () => {
     // No reader: a clear error, not a silent all-front render.
     vision.openMattes = undefined;
     await expect(renderVideo({ ...tl, mattes: ref }, { output: join(dir, 'm.mp4'), mode: 'burn', toMs: 300 })).rejects.toThrow(/person mattes.*openMattes is missing/);
+    vision.openMattes = null;
   });
 
   it('writes a VP9 alpha .webm overlay', async () => {
@@ -422,7 +430,8 @@ describe.skipIf(!hasFfmpeg)('renderVideo (ffmpeg, synthetic 2 s clip)', () => {
   it('surfaces ffmpeg errors with its stderr', async () => {
     const tl = timeline();
     tl.video.path = join(dir, 'does-not-exist.mp4');
-    await expect(renderVideo(tl, { output: join(dir, 'x.mp4'), mode: 'burn' })).rejects.toThrow(/ffmpeg exited with code/);
+    const empty = { width: 1, height: 1, at: () => new Uint8Array(1), close() {} };
+    await expect(renderVideo(tl, { output: join(dir, 'x.mp4'), mode: 'burn', mattes: empty })).rejects.toThrow(/ffmpeg exited with code/);
   });
 
   it('rejects unsupported overlay containers and empty ranges', async () => {

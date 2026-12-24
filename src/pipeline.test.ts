@@ -24,7 +24,7 @@ describe('style merging', () => {
 
 describe('behindSpans', () => {
   const w = (startMs: number, depth?: 'behind') => ({ startMs, endMs: startMs + 300, depth }) as never;
-  it('starts at the first possibly-behind word, minus lead, and ends with the caption', () => {
+  it('covers all visible words including groups without legacy depth flags', () => {
     const spans = behindSpans({
       groups: [
         { startMs: 1000, endMs: 4000, words: [w(1000), w(2000, 'behind'), w(3000, 'behind')] },
@@ -33,7 +33,8 @@ describe('behindSpans', () => {
       ],
     } as never);
     expect(spans).toEqual([
-      { fromMs: 1800, toMs: 4000 },
+      { fromMs: 800, toMs: 4000 },
+      { fromMs: 4800, toMs: 6000 },
       { fromMs: 0, toMs: 900 },
     ]);
   });

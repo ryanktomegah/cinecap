@@ -31,9 +31,11 @@ const soundTake = (v: string) => {
   if (!Number.isInteger(n)) throw new InvalidArgumentError('expected an integer take number');
   return n;
 };
-function soundOptions(o: { sfx?: boolean | string; sfxDb?: number; soundTake?: number }): Partial<StyleOptions> {
+function soundOptions(o: { sfx?: boolean | string; sfxDb?: number; sfxDensity?: number; sfxPalette?: 'cinematic' | 'tactile'; soundTake?: number }): Partial<StyleOptions> {
   return {
     ...(o.sfx ? { sfx: typeof o.sfx === 'string' ? resolve(o.sfx) : true } : {}),
+    ...(o.sfxPalette ? { sfxPalette: o.sfxPalette } : {}),
+    ...(o.sfxDensity != null ? { sfxDensity: o.sfxDensity } : {}),
     ...(o.sfxDb != null ? { sfxDb: o.sfxDb } : {}),
     ...(o.soundTake != null ? { soundTake: o.soundTake } : {}),
   };
@@ -146,6 +148,11 @@ program
   .option('--fx <list>', 'key-word effects. auto (default outside visual direction): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+    if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
+    return name;
+  })
+  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--accent <colour>', 'colour for key words and highlights instead of the one picked from the footage: hex or yellow, white, orange, red, pink, green, blue, cyan, purple', accentColour)
   .option('--no-accent', 'do not colour key words with the scene accent')
@@ -160,7 +167,7 @@ program
   .option('--stroke [hex]', 'outline around letters (default black)')
   .option('--stroke-width <px>', 'outline width', num(0, 8))
   .option('--no-shadow', 'remove the soft drop shadow')
-  .option('--depth <mode>', 'text behind the speaker: off, auto (big key words) or always')
+  .option('--depth <mode>', 'speaker protection is always on')
   .option('--visual-director', 'direct typography and motion from the story, speech and available space')
   .option('--visual-story <source>', 'enable visual direction: auto or off (the rules alone), or a story JSON for the same edit')
   .option('--no-director', 'same key-word treatment on every caption (no per-caption variety)')
@@ -193,7 +200,7 @@ program
   .action(async (input: string, o: Record<string, any>) => {
     if (!existsSync(input)) throw new InvalidArgumentError(`file not found: ${input}`);
     const style: Partial<StyleOptions> = soundOptions(o);
-    if (o.sfxDb != null || o.soundTake != null) style.sfx ??= true;
+    if (o.sfxDb != null || o.soundTake != null || o.sfxDensity != null || o.sfxPalette) style.sfx ??= true;
     if (o.animation) style.animation = o.animation;
     if (o.position) style.position = o.position;
     if (o.font1) style.font1 = o.font1;
@@ -225,8 +232,8 @@ program
       };
     }
     if (o.depth) {
-      if (!['off', 'auto', 'always'].includes(o.depth)) throw new Error(`--depth must be off, auto or always`);
-      style.depth = o.depth;
+      if (o.depth !== 'always' && o.depth !== 'auto') throw new Error('Speaker protection is permanent. Remove --depth off.');
+      style.depth = 'always';
     }
     if (o.director === false) style.director = 'off';
     if (o.seed !== undefined) style.seed = o.seed;
@@ -320,6 +327,11 @@ program
   .requiredOption('-o, --output <file>', 'output .wav')
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+    if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
+    return name;
+  })
+  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .action(async (path: string, o: Record<string, any>) => {
     const timeline = JSON.parse(await readFile(resolve(path), 'utf8')) as Timeline;
@@ -338,6 +350,11 @@ program
   .requiredOption('-o, --output <file>', 'output video')
   .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+    if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
+    return name;
+  })
+  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
   .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--overlay', 'transparent overlay instead of burn-in')
   .option('--font-file <path>', 'extra font file or folder (repeatable)', collect, [] as string[])
@@ -425,6 +442,14 @@ program
   .option('--count <n>', 'or just how many looks, 2 to 6: cinecap picks them (default 3)', num(1, 13))
   .option('--seed <n>', 'another take: different passage lengths and block arrangements', num(0, 1e9))
   .addOption(new Option('--pace <pace>', 'attention: the look changes every caption or two (1.5 to 3.5 s, longer for looks that need it); calm: passages of 4 to 11 s').choices(['attention', 'calm']).default('attention'))
+  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
+  .option('--sfx-palette <name>', 'cinematic or tactile (keys, ticks and shutters)', (name: string) => {
+    if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
+    return name;
+  })
+  .option('--sfx-density <factor>', 'target 1 to 3 times the normal cue count, preserving speech gaps', num(1, 3))
+  .option('--sfx-db <dB>', 'adjust effects relative to the automatic mix (-24 to +6 dB)', num(-24, 6))
   .option('--timeline <file>', 'also write the timeline JSON: the mix is one edit, editable and replayable with cinecap render')
   .option('--open <look>', 'the look that opens the video (default: hero, else cascade; karaoke never opens unless named here)')
   .option('-t, --transcript <file>', 'use an existing transcript instead of transcribing')
@@ -432,12 +457,12 @@ program
   .option('-l, --language <code>', 'spoken language, e.g. en or fr (default: detect)')
   .option('--vocab <words>', VOCAB_HELP)
   .option('--json', 'print the plan (which look plays when, and why) as JSON')
-  .action(async (input: string, o: { output?: string; looks?: string; count?: number; seed?: number; pace?: 'attention' | 'calm'; timeline?: string; open?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
+  .action(async (input: string, o: { sfx?: boolean | string; sfxDb?: number; sfxDensity?: number; sfxPalette?: 'cinematic' | 'tactile'; soundTake?: number; output?: string; looks?: string; count?: number; seed?: number; pace?: 'attention' | 'calm'; timeline?: string; open?: string; transcript?: string; model?: string; language?: string; vocab?: string; json?: boolean }) => {
     const inPath = resolve(input);
     const output = resolve(o.output ?? inPath.replace(/\.[^./\\]+$/, '') + '.mix.mp4');
     const looks = o.looks ? o.looks.split(',').map((x) => x.trim()).filter(Boolean) : o.count ?? 3;
     const result = await mixVideo({
-      input: inPath, output, looks, seed: o.seed, pace: o.pace, open: o.open, timelineOut: o.timeline ? resolve(o.timeline) : undefined,
+      input: inPath, output, looks, sound: soundOptions(o), seed: o.seed, pace: o.pace, open: o.open, timelineOut: o.timeline ? resolve(o.timeline) : undefined,
       transcript: o.transcript ? resolve(o.transcript) : undefined, model: o.model, language: o.language, vocab: o.vocab,
       log: (stage, detail) => { if (!o.json) process.stderr.write(`• ${stage}  ${detail ?? ''}\n`); },
     });

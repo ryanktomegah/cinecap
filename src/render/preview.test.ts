@@ -1,3 +1,4 @@
+import { foregroundTimeline } from './foreground.js';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,7 +44,7 @@ describe('writePreview', () => {
     // Montserrat resolved from assets/fonts/Montserrat without a fonts map.
     expect(page).toContain('@font-face{font-family:"Montserrat";src:url("fonts/Montserrat-Variable.ttf")');
     expect(readdirSync(join(out, 'fonts'))).toContain('Montserrat-Variable.ttf');
-    expect(JSON.parse(readFileSync(join(out, 'timeline.json'), 'utf8'))).toEqual(tl);
+    expect(JSON.parse(readFileSync(join(out, 'timeline.json'), 'utf8'))).toEqual(foregroundTimeline(tl));
     const script = readFileSync(join(out, 'timeline.js'), 'utf8');
     expect(script.startsWith('window.__CINECAP__=')).toBe(true);
     const bundle = readFileSync(join(out, 'cinecap-preview.js'), 'utf8');
@@ -101,7 +102,7 @@ describe('preview depth', () => {
     const mattes = mockMatte({ videoWidth: tl.video.width, videoHeight: tl.video.height, x: () => tl.video.width * 0.05 });
     await writePreview(tl, out, { mattes });
     const page = readFileSync(join(out, 'index.html'), 'utf8');
-    expect(page).toContain('id="depth" type="checkbox"');
+    expect(page).toContain('id="depth" type="checkbox" checked disabled');
     expect(page).toContain('id="depthBadge"');
     const { depth } = readData(out);
     expect(depth.plan.version).toBe(1);
@@ -125,6 +126,6 @@ describe('preview depth', () => {
     expect(readData(out2).depth.inRender).toBe(true);
     const plain = tmp();
     await writePreview(sampleTimeline(PORTRAIT, 'fade'), plain);
-    expect(readData(plain).depth).toBeNull();
+    expect(readData(plain).depth.unavailable).toMatch(/no person mattes/);
   });
 });

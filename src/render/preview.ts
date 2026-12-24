@@ -1,3 +1,4 @@
+import { foregroundTimeline } from './foreground.js';
 // OWNER: Motion & Render team. Writes a self-contained review folder:
 //   index.html          player UI (video + live canvas captions, play/pause/scrub, style switcher)
 //   cinecap-preview.js  esbuild IIFE bundle of animate + draw + preview-client (same code as the render)
@@ -214,6 +215,7 @@ const esc = (s: string): string =>
 const cssStr = (s: string): string => s.replace(/["\\\n]/g, (c) => (c === '\n' ? ' ' : `\\${c}`));
 
 export async function writePreview(timeline: Timeline, outDir: string, opts: PreviewOptions = {}): Promise<string> {
+  timeline = foregroundTimeline(timeline);
   const dir = resolve(outDir);
   await mkdir(join(dir, 'fonts'), { recursive: true });
 
@@ -330,7 +332,7 @@ label.check input{width:18px;height:18px;accent-color:var(--accent);cursor:point
       <span id="time">00:00.00</span>
       <label>Style <select id="style" aria-label="Animation style"></select></label>
       <label class="check"><input id="ghost" type="checkbox"> Ghost words</label>
-      <label class="check" id="depthToggle" hidden><input id="depth" type="checkbox" checked> Depth</label>
+      <label class="check" id="depthToggle" hidden><input id="depth" type="checkbox" checked disabled> Depth</label>
     </div>
     <div id="note" hidden></div>
     <p class="hint">Space play/pause · ←/→ one frame · Shift+←/→ one second</p>

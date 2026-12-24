@@ -100,10 +100,8 @@ async function main(): Promise<void> {
   const styleSel = $<HTMLSelectElement>('style');
   const ghostBox = $<HTMLInputElement>('ghost');
   const note = $<HTMLDivElement>('note');
-  const depthBox = $<HTMLInputElement>('depth');
   const depthBadge = $<HTMLDivElement>('depthBadge');
   let depth: DrawOptions['depth'];
-  let depthOn = true;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D canvas unavailable');
 
@@ -161,7 +159,7 @@ async function main(): Promise<void> {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
     ctx.setTransform(cw / W, 0, 0, ch / H, 0, 0);
-    drawFrame(ctx, tl, tMs, { animation, upcoming, ...(depth && depthOn ? { depth } : {}), ...(data.ghost ? { ghost: data.ghost } : {}) });
+    if (depth || !data.depth) drawFrame(ctx, tl, tMs, { animation, upcoming, ...(depth ? { depth } : {}), ...(data.ghost ? { ghost: data.ghost } : {}) });
     if (document.activeElement !== scrub) scrub.value = String(Math.round(tMs));
     time.textContent = `${fmt(tMs)} / ${fmt(durMs)}`;
   };
@@ -242,10 +240,6 @@ async function main(): Promise<void> {
     upcoming = ghostBox.checked ? 'ghost' : 'hidden';
     render(lastT);
   });
-  depthBox.addEventListener('change', () => {
-    depthOn = depthBox.checked;
-    render(lastT);
-  });
   canvas.addEventListener('click', togglePlay);
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLSelectElement) return;
@@ -284,8 +278,7 @@ async function main(): Promise<void> {
     depth = dl.depth;
     $<HTMLLabelElement>('depthToggle').hidden = false;
   } else if (dl) {
-    // inRender false: the render has no mattes either, so the two agree (every word in front).
-    showBadge(dl.inRender ? 'Depth not shown in preview' : 'Depth off: no person mattes', dl.unavailable);
+    showBadge('Captions hidden · speaker masks unavailable', dl.unavailable);
     console.warn(`[cinecap preview] depth not shown: ${dl.unavailable}`);
   }
   render(nowMs());

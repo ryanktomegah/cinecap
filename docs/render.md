@@ -230,6 +230,13 @@ words had a fill darker than their ring (the ratio is then ring over fill).
 
 ## Depth: words behind the speaker
 
+**Always on for exports.** `foregroundTimeline` (`src/render/foreground.ts`) sets `depth: 'always'` on the
+timeline and on every caption, and marks every word `behind`, including in old timelines that say
+`off`. `fitForeground` first moves, scales or stacks the caption into free space around the
+silhouette. The guard below then no longer brings a word back in front, and a missing matte stops
+the export instead of drawing a flat caption. The rules for `off` and `auto` below describe
+`planDepth` when it is called directly.
+
 Layout marks candidates `depth: 'behind'` and places them (its "tuck"); render decides, frame by
 frame, how much of each one the person matte (`MatteSource`, vision's `openMattes`) covers, and
 cuts it.

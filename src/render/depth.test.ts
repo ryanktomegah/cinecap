@@ -63,7 +63,7 @@ function behindTimeline(): Timeline {
 }
 
 describe('planDepth', () => {
-  it('measures coverage on the mock silhouette: clear words behind, covered words in front', () => {
+  it('measures coverage on the mock silhouette: covered and clear words both stay behind', () => {
     const tl = behindTimeline();
     const g = tl.groups[1]!;
     // Silhouette parked far left: its body edge reaches only the left of the block.
@@ -73,19 +73,17 @@ describe('planDepth', () => {
     expect(ds.length).toBe(g.words.length);
     for (const d of ds) {
       if (d.p95Cover <= 0.25 && d.maxCover <= 0.25) expect(d.decision).toBe('behind');
-      if (d.maxCover > 0.5) expect(d.decision).toBe('front');
+      expect(d.decision).toBe('behind');
     }
-    expect(new Set(ds.map((d) => d.decision)).size).toBeGreaterThan(1); // the scene mixes both
+    expect(ds.some(d => d.maxCover > .25)).toBe(true);
     // Deterministic.
     const again = planDepth(tl, mockMatte({ videoWidth: W, videoHeight: H, x: () => W * 0.05, shoulderY: H * 0.7 }), { createCanvas: (w, h) => createCanvas(w, h) });
     expect(again).toEqual(plan);
   });
-  it('a word whose life is not fully covered by mattes stays in front', () => {
+  it('refuses incomplete matte coverage rather than flattening a word', () => {
     const tl = behindTimeline();
     const m = mockMatte({ videoWidth: W, videoHeight: H, x: () => -W, spans: [{ fromMs: 0, toMs: 2500 }] });
-    const plan = planDepth(tl, m, { createCanvas: (w, h) => createCanvas(w, h) });
-    const g = tl.groups[1]!; // 1900–3600: past the span end
-    expect(plan.words[depthKey(g, g.words[0]!)]!.decision).toBe('front (no matte)');
+    expect(() => planDepth(tl, m, { createCanvas: (w, h) => createCanvas(w, h) })).toThrow(/Missing speaker matte/);
   });
   it('counts cover only while the word is drawn: a hand gone before it appears changes nothing', () => {
     const tl = behindTimeline(); // 'fade': a word is hidden until it is spoken
@@ -110,12 +108,12 @@ describe('planDepth', () => {
     expect(plan.words[depthKey(last, last.words[0]!)]!.decision).toBe('behind');
   });
 
-  it('style.depth off and text backgrounds keep words in front; a highlight pill goes along', () => {
+  it('mask text backgrounds and highlight pills with the word in permanent depth mode', () => {
     const tl = behindTimeline();
     const m = () => mockMatte({ videoWidth: W, videoHeight: H, x: () => -W });
     const cc = { createCanvas: (w: number, h: number) => createCanvas(w, h) };
     expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, depth: 'off' } }, m(), cc).words)).toHaveLength(0);
-    expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, textBg: { ...tl.style.textBg, enabled: true } } }, m(), cc).words)).toHaveLength(0);
+    expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, textBg: { ...tl.style.textBg, enabled: true } } }, m(), cc).words).length).toBeGreaterThan(0);
     // Karaoke: the pill is drawn on its word's layer, so the word may go behind with it.
     expect(Object.keys(planDepth({ ...tl, style: { ...tl.style, animation: 'highlight' } }, m(), cc).words).length).toBeGreaterThan(0);
   });

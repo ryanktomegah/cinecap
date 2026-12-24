@@ -19,6 +19,10 @@ export interface SfxCue {
   kind: string;
   /** Plays from its start (not its peak) for this long, then fades: a typing run under a caption. */
   durMs?: number;
+  /** Automatic layering decision, included in audition JSON. */
+  reason?: string;
+  /** Stereo balance, -1 left to +1 right. */
+  pan?: number;
   /** Linear gain, before SFX_LEVEL. */
   gain: number;
 }
@@ -45,7 +49,7 @@ const MAX_SOUND_S = 8;
  */
 const MID_TAIL_S = 3;
 /** The quiet layer: it never ends a ringing sound. */
-const TEXTURE = new Set(['text', 'type', 'typeline']);
+const TEXTURE = new Set(['text', 'type', 'typeline', 'shutter']);
 /** Hooks that open a video: their riser always plays whole. */
 const OPENING = new Set(['open', 'intro']);
 /** Sounds that run past their tail fade over this long (booms are meant to ring). */
@@ -268,6 +272,9 @@ export interface SoundInfo {
   /** When the file is loudest (50 ms window), ms from its start. */
   peakMs: number;
   durationMs?: number;
+  /** Before limiting. Quiet layers can use more of the available transient headroom. */
+  rmsGain?: number;
+  peak?: number;
   /** Linear gain that brings that loudest 50 ms to NORM_DBFS. */
   gain: number;
 }
@@ -308,7 +315,7 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
     const peaks = files[open.kind]?.[0]?.map((f) => info[f]!.peakMs) ?? [];
     open.atMs = Math.max(open.atMs, ...peaks);
   }
-  const kept = open && !directed ? cues.filter((c) => c === open || c.atMs >= open.atMs + TEXT_GAP_MS) : cues;
+  const kept = open && !directed ? cues.filter((c) => c === open || c.reason || c.atMs >= open.atMs + TEXT_GAP_MS) : cues;
   return { files, cues: kept.sort((a, b) => a.atMs - b.atMs), info, voiceDb: levels.voiceDb, sfxDb };
 }
 
@@ -346,8 +353,8 @@ export function soundInfo(x: Float32Array, sr: number, channels = 1): SoundInfo 
     }
   }
   if (!size || peak <= 1e-6) return { peakMs: 0, gain: 0 };
-  const gain = Math.min(16, 0.55 / peak, 10 ** (NORM_DBFS / 20) / Math.sqrt(best / size));
-  return { peakMs: Math.round(at * 1000 / (sr * channels)), gain };
+  const rmsGain = Math.min(16, 10 ** (NORM_DBFS / 20) / Math.sqrt(best / size));
+  return { peakMs: Math.round(at * 1000 / (sr * channels)), gain: Math.min(0.55 / peak, rmsGain), rmsGain, peak };
 }
 
 // Both the FFmpeg renderer and the local scorer use these exact take, pitch and sync decisions.
@@ -358,7 +365,7 @@ export function soundPlays(
 ) {
   const trim = 10 ** ((o.sfxDb ?? 0) / 20);
   // One play per cue and layer: when it starts (its peak on the event) and how loud.
-  const plays: Array<{ file: string; atMs: number; startMs: number; gain: number; rate: number; tail: number; hp?: number }> = [];
+  const plays: Array<{ file: string; atMs: number; startMs: number; gain: number; rate: number; tail: number; pan?: number; hp?: number }> = [];
   const order = [...cues].sort((a, b) => a.atMs - b.atMs);
   const turn: Record<string, number> = {};
   for (const [ci, c] of order.entries()) {
@@ -384,7 +391,14 @@ export function soundPlays(
       const startMs = at - o.fromMs - peak;
       if (startMs + (info.durationMs ?? MAX_SOUND_S * 1000) / rate <= 0 || startMs >= o.durMs || info.gain === 0) return;
       const hp = HIGH_PASS[family];
-      plays.push({ file, atMs: at, startMs, rate, tail: c.durMs ? c.durMs / 1000 : Math.min(MAX_SOUND_S, ring + peak / 1000), ...(hp ? { hp } : {}), gain: c.gain * stackGain * SFX_LEVEL * info.gain * (layer === 0 ? 1 : LAYER_GAIN) });
+      // Apply the ceiling *after* the layer level. Applying it first makes
+      // high-crest clicks much quieter than a sustained sound at the same target.
+      const level = c.reason && info.peak && info.rmsGain
+        ? Math.min(c.gain * info.rmsGain, 0.4 / (info.peak * Math.sqrt(1 + Math.abs(c.pan ?? 0))))
+        : c.gain * info.gain;
+      plays.push({ file, atMs: at, startMs, rate, pan: c.pan,
+        tail: c.durMs ? c.durMs / 1000 : Math.min(MAX_SOUND_S, ring + peak / 1000),
+        ...(hp ? { hp } : {}), gain: level * stackGain * SFX_LEVEL * (layer === 0 ? 1 : LAYER_GAIN) });
     });
   }
   return plays;
@@ -426,9 +440,10 @@ export function sfxMix(
       const head = p.startMs < 0 ? `atrim=start=${(-p.startMs / 1000).toFixed(3)},asetpts=PTS-STARTPTS,` : '';
       const pitch = p.rate === 1 ? '' : `asetrate=${Math.round(48000 * p.rate)},aresample=48000,`;
       const hp = p.hp ? `highpass=f=${p.hp},` : '';
+      const pan = p.pan ? `pan=stereo|c0=${Math.sqrt(1 - p.pan).toFixed(4)}*c0|c1=${Math.sqrt(1 + p.pan).toFixed(4)}*c1,` : '';
       const fade = Math.min(0.6, p.tail * 0.3);
       const tail = p.tail < MAX_SOUND_S ? `afade=t=out:st=${(p.tail - fade).toFixed(2)}:d=${fade.toFixed(2)},atrim=0:${p.tail},` : '';
-      parts.push(`[s${i}_${j}]${pitch}${hp}${tail}${head}adelay=${Math.max(0, Math.round(p.startMs))}:all=1,volume=${p.gain.toFixed(3)}${label}`);
+      parts.push(`[s${i}_${j}]${pitch}${hp}${pan}${tail}${head}adelay=${Math.max(0, Math.round(p.startMs))}:all=1,volume=${p.gain.toFixed(3)}${label}`);
       labels.push(label);
     });
   });

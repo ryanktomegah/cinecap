@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Sound effects that read the sentence.** The sound director now looks across captions for lists,
+  numbers, prices, danger, camera words, pauses and a closing question, and layers sounds on them.
+  A spoken list can speed up into a run of camera shutters. Each choice says why in the `reason`
+  field of the cue JSON.
+- **`--sfx-palette tactile`.** Mostly key taps, typing and camera shutters, with a rise only at the
+  opening. `cinematic` stays the default.
+- **`--sfx-density 1` to `3`.** More sound cues without a louder mix.
+- **`cinecap mix` takes the sound options** (`--sfx`, `--sfx-palette`, `--sfx-density`, `--sfx-db`,
+  `--sound-take`).
+
+### Changed
+- **Captions always pass behind the speaker.** Every export masks the person, in every look and in
+  saved timelines, and moves or stacks a caption that the person would hide. `--depth off` is
+  refused, and a missing mask stops the export. The first render of a video takes longer for it.
+- Short clicks are no longer quieter than long sounds at the same setting.
+
+### Fixed
+- `cinecap mix`: one fast opening phrase no longer leaves the whole video in a single look.
+
 ## 0.3.0 (2026-12-22)
 
 ### New

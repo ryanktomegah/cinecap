@@ -241,6 +241,7 @@ function drawGroups(
       if (strength.some((v) => v > 0.002)) {
         const mask = opts.depth.mask(tMs);
         if (mask && drawDepthGroup(c, opts, timeline, style, g, states, strength, mask, tMs, unit, accent, xf, halo)) continue;
+        if (style.depth === 'always') throw new Error('Missing speaker mask or layer at ' + tMs + ' ms');
       }
     }
     const layer = xf < 0.999 && xf > 0.002 ? getLayer(c, opts) : null;

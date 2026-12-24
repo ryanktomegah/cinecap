@@ -241,7 +241,7 @@ describe('per-group style (options.groupStyles)', () => {
     expect(tl.style).toBe(style);
   });
 
-  it('per-group depth and lineHeight apply to that group only', () => {
+  it('line height stays local and depth defaults to always on both groups', () => {
     const groups = [g('humans:k telling:n AI:n', 0), g('humans:k telling:n AI:n', 1)];
     const tl = layoutGroups(groups, [BAND, BAND], scene(1080, 1920), FLOAT, {
       language: 'en',
@@ -249,7 +249,7 @@ describe('per-group style (options.groupStyles)', () => {
     });
     const [a, b] = tl.groups as [LaidOutGroup, LaidOutGroup];
     expect(a.words.every((w) => w.depth === 'behind')).toBe(true);
-    expect(b.words.every((w) => w.depth === undefined)).toBe(true);
+    expect(b.words.every((w) => w.depth === 'behind')).toBe(true);
     const gap = (grp: LaidOutGroup) => grp.words.find((w) => w.line === 1)!.y - grp.words.find((w) => w.line === 0)!.y;
     expect(gap(a)).toBeGreaterThan(gap(b));
   });

@@ -16,8 +16,7 @@ import {
 } from './core/types.js';
 import { layoutGroups, registerFonts } from './layout/index.js';
 import { renderVideo, writePreview } from './render/index.js';
-import { groupStyle, showsWholeGroup, wordAppearMs } from './render/animate.js';
-import { depthBlocked } from './render/depth.js';
+import { fitForeground, foregroundSpans, foregroundTimeline } from './render/foreground.js';
 import {
   applyFixes,
   direct,
@@ -69,6 +68,8 @@ export interface CaptionJob {
   style?: Partial<StyleOptions>;
   /** What auto placement keeps clear of besides faces (always): text, objects, salient. Default all. */
   avoid?: AvoidSet;
+  /** Override the scene analyzer's face sample interval for long recordings. */
+  faceEveryMs?: number;
   grouping?: Partial<GroupingOptions>;
   llm?: LlmConfig;
   fonts?: string[];
@@ -98,18 +99,8 @@ export interface CaptionResult {
   previewHtml?: string;
 }
 
-/** Deep-ish merge for the style object (nested effect blocks merge key by key). */
-/** Time each caption needs person mattes: from its first possibly-behind word's entrance (minus
- *  200 ms of lead) to the caption's end. Captions with no such word need none. */
-export function behindSpans(timeline: Pick<Timeline, 'groups'> & Partial<Pick<Timeline, 'style'>>): Array<{ fromMs: number; toMs: number }> {
-  return timeline.groups.flatMap((g) => {
-    const style = timeline.style ? groupStyle(timeline.style, g) : undefined;
-    const whole = style ? showsWholeGroup(style) : false;
-    const behind = g.words.filter((w) => w.depth === 'behind' && (!style || !depthBlocked(style, w)) && (whole || wordAppearMs(w, g) < g.endMs));
-    if (!behind.length) return [];
-    const first = whole ? g.startMs : Math.min(...behind.map((w) => w.startMs));
-    return [{ fromMs: Math.max(0, g.startMs - 200, first - 200), toMs: g.endMs }];
-  });
+export function behindSpans(timeline: Pick<Timeline, 'groups'>) {
+  return foregroundSpans(timeline.groups);
 }
 
 function treatmentSummary(groups: CaptionGroup[]): string {
@@ -235,6 +226,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const avoid = job.avoid ?? AVOID_ALL;
   // Detectors that are switched off are not run at all (they also key the scene cache).
   const sceneP = analyzeScene(input, {
+    faceEveryMs: job.faceEveryMs,
     onProgress: (p) => progress('scene', p),
     detectText: avoid.text,
     detectObjects: avoid.objects,
@@ -251,7 +243,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const { name: presetName, preset } = resolvePreset(mix ? mix[0]!.preset : job.preset, portrait);
   // In a mix no look is the base: every caption carries its own look's whole style.
   const style = mix ? mergeStyle(job.style) : mergeStyle(preset.style, portrait ? preset.portrait : preset.landscape,
-    visual && !job.preset ? { colorOverride: null, depth: 'off', fxAuto: false } : undefined, job.style);
+    visual && !job.preset ? { colorOverride: null, depth: 'always', fxAuto: false } : undefined, job.style);
+  style.depth = 'always';
   // 9:16 video mostly ends up in a social app: keep clear of its buttons and description by default.
   if (!style.safeArea && portrait) style.safeArea = SOCIAL_SAFE_AREA;
   const grouping: GroupingOptions = { ...DEFAULT_GROUPING, ...preset.grouping, ...job.grouping };
@@ -405,7 +398,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
       return { decision: { ...current.decision, fit: 'simplified' as const }, style: mergePartial(current.style, {
         keyOwnLine: false, keyUppercase: false, keyDecoration: 'none',
         animation: current.style.editorial ? current.style.animation : 'fade',
-        typeScale: { key: { size: keySize, weight: current.style.editorial ? 550 : 750 } }, depth: 'off',
+        typeScale: { key: { size: keySize, weight: current.style.editorial ? 550 : 750 } }, depth: 'always',
       }) };
     });
     if (trials.some(Boolean)) {
@@ -436,27 +429,18 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const withObstacles = (t: Timeline): Timeline => (Object.keys(obstacles).length ? { ...t, obstacles } : t);
   timeline = withObstacles(timeline);
 
-  // Depth (text behind the speaker): person mattes only while a word that may go behind is on
-  // screen (from the first such word's entrance to the caption's end; a tucked word stays until the
-  // caption leaves), then lay out again against the real silhouette. Mattes are cached per frame,
-  // so widening the spans later only computes the frames that are missing.
+  // Every visible word, including a transition or a rest between two looks,
+  // needs the subject in front. Layout hints only decide the initial placement.
+  timeline = foregroundTimeline(timeline);
   let mattes: MatteSource | undefined;
   const depthSpans = behindSpans(timeline);
   if (depthSpans.length && (job.output || job.previewDir)) {
-    const secs = depthSpans.reduce((a, s) => a + (s.toMs - s.fromMs), 0) / 1000;
-    log('depth', `person mattes for ${depthSpans.length} captions (${secs.toFixed(1)} s)`);
-    const depthGroupIds = new Set(timeline.groups.filter((g) => g.words.some((w) => w.depth === 'behind')).map((g) => g.id));
-    let ref = await computeMattes(input, depthSpans, { onProgress: (p) => progress('depth', p) });
-    mattes = openMattes(ref);
-    timeline = withObstacles(layoutGroups(visualGroups, regions, scene, style, { ...layoutOpts, mattes, depthGroupIds }));
-    // The silhouette can move the tuck to a word that enters earlier: cover it too, so a word is
-    // never drawn in front and then cut once its matte starts.
-    const missing = behindSpans(timeline).filter((s) => !depthSpans.some((d) => d.fromMs <= s.fromMs && d.toMs >= s.toMs));
-    if (missing.length) {
-      mattes.close();
-      ref = await computeMattes(input, [...depthSpans, ...missing], { onProgress: (p) => progress('depth', p) });
-      mattes = openMattes(ref);
-    }
+    log('depth', `protecting the speaker across ${depthSpans.length} captions`);
+    const ref = await computeMattes(input, depthSpans, { onProgress: (p) => progress('depth', p) });
+    const source = openMattes(ref);
+    mattes = source;
+    timeline.groups = timeline.groups.map((g, i) =>
+      fitForeground(g, timeline.video, source, layoutOpts.protectedFaces[i], style.position === 'auto'));
     timeline.mattes = ref;
   }
 
@@ -536,7 +520,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
 /** Re-render a saved (possibly hand-edited) timeline JSON. */
 export async function renderTimelineFile(
   timelinePath: string,
-  opts: { output: string; sound?: Pick<StyleOptions, 'sfx' | 'sfxDb' | 'soundTake'>; mode?: 'burn' | 'overlay'; fonts?: string[]; crf?: number; progress?: (pct: number) => void },
+  opts: { output: string; sound?: Pick<StyleOptions, 'sfx' | 'sfxDb' | 'sfxDensity' | 'sfxPalette' | 'soundTake'>; mode?: 'burn' | 'overlay'; fonts?: string[]; crf?: number; progress?: (pct: number) => void },
 ): Promise<void> {
   registerFonts(opts.fonts);
   const timeline = JSON.parse(await readFile(resolve(timelinePath), 'utf8')) as Timeline;

@@ -101,7 +101,7 @@ The agent has to run on your computer: chat apps in a browser can't reach your f
 ```bash
 cinecap talk.mp4                                   # stack for 9:16, headline for 16:9
 cinecap talk.mp4 -p glow                           # words lit as spoken, key word in a box
-cinecap talk.mp4 -p float --depth always           # let any word tuck behind the speaker
+cinecap talk.mp4 -p float                          # subject stays in the foreground
 cinecap talk.mp4 --seed 2                          # another take of the per-caption variety
 cinecap talk.mp4 --overlay -o captions.mov         # transparent ProRes 4444 for your editor
 cinecap talk.mp4 --no-video --timeline t.json --preview preview/   # review before rendering
@@ -115,7 +115,7 @@ cinecap presets                                    # list looks
 cinecap fonts                                      # list fonts
 ```
 
-Text behind the speaker costs about 8 s of computing per second of caption that uses it, the first time only (person mattes are cached in `~/.cache/cinecap/mattes`). Use `--depth off` for a fast draft.
+Cinecap masks captions behind the speaker on every export. It checks the subject's silhouette across each caption and moves or scales the block to keep it readable. Legacy timelines also get this protection. Rendering requires the source video when the person masks need to be calculated. The masks cost about 8 s of computing per second of caption, the first time only: Cinecap caches them in `~/.cache/cinecap/mattes`. For a quick look at a long video, caption a short part with `--from` and `--to`.
 
 ### Looks
 
@@ -205,7 +205,7 @@ cinecap caption talk.mp4 --visual-director --timeline directed.json -o directed.
 | `--visual-director` | adapt typography, animation and composition to each phrase and shot |
 | `--visual-story <source>` | visual direction with `auto` or `off` (its rules alone), or a story JSON for the same edit |
 | `-a, --animation` | `focus`, `float`, `slam`, `pop`, `slide`, `fade`, `bounce`, `typewriter`, `wave`, `cinematic`, `highlight` |
-| `--depth` | text behind the speaker: `off`, `auto` (big key words), `always` |
+| `--depth` | Always on. Legacy `auto` maps to `always`. The CLI rejects `off`. |
 | `--no-director`, `--seed` | turn off per-caption variety, or pick another take |
 | `--safe-area` | `social` (strict), `none`, or `top,right,bottom,left` fractions; automatic portrait uses a lower chest fallback when needed |
 | `--position` | `auto`, or `top-left` … `bottom-right` |
@@ -217,6 +217,8 @@ cinecap caption talk.mp4 --visual-director --timeline directed.json -o directed.
 | `--fx <list>` | key-word effects. **`auto` (default):** an editor mixes them by meaning, keeping one look for the whole video: a punchline inverts (the picture's negative inside the letters), a number gets a bar, a question glitches, a key word that ends an ordinary sentence may get a bar or a glitch; asides get none. Each effect at most twice in any 30 s, never twice in a row, accents at least 4 s apart. The choice is written to each word's `fx` in the timeline JSON, so you can change it by hand and `cinecap render`. `none`: no effects. A list (`invert,bar,glitch`, `all`): those effects on every key word |
 | `--sfx [folder]` | Choose sound effects using speech rhythm, phrase endings, pauses and source levels. Use the built-in kit or a local sound folder. |
 | `--sound-take <n>` | Try another repeatable arrangement without changing the picture. Starts at 0 and enables sound effects. |
+| `--sfx-palette <name>` | `tactile` prioritizes key taps, typing and camera shutters, reserving rises for the opening. Supply a kit with these recordings. `cinematic` uses the usual range of effects. |
+| `--sfx-density <factor>` | Aim for 1 to 3 times the standard number of sound cues. Defaults to 1. Enables effects. |
 | `--sfx-db <dB>` | Adjust the effects from −24 to +6 dB relative to the automatic mix. Enables sound effects. |
 | `--avoid` | what captions keep clear of besides faces: `text`, `objects`, `salient` (comma list), `all` or `none` |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
@@ -237,6 +239,32 @@ cinecap sound talk.json --sound-take 0 -o first.wav > first-cues.json
 cinecap sound talk.json --sound-take 1 -o second.wav > second-cues.json
 cinecap render talk.json --sound-take 1 -o second.mp4
 ```
+
+Use `mix` to choose caption styles and sound effects in one pass. The same sound options
+work with `caption`, `mix`, `render` and `sound`.
+
+```bash
+cinecap mix talk.mp4 --sfx ./sounds --sfx-density 2.5 --timeline edit.json -o edited.mp4
+cinecap sound edit.json --sound-take 1 -o alternate.wav > cues.json
+```
+
+Raise `--sfx-density` to add detail without turning up the whole mix. The director
+prioritizes key words, contrasts, pauses and returns, then adds supporting layers
+to isolated sounds. Quiet passages, sparse kits and tight timing can limit the
+count. The saved timeline stores this setting as `style.sfxDensity`. Explicit
+word sounds retain control over the arrangement.
+
+The director reads across caption boundaries. It looks for repeated list markers, isolated
+words between pauses, a closing question, and cues for topics such as prices or danger.
+It uses English and French word rules, so it can miss implied meaning. Each automatic
+layer carries its decision in the audition JSON's `reason` field. A timed lift, impact and
+decay can share a word. Short effects can move slightly across the stereo field.
+
+For a list with three spaced clauses, add `shutter.wav` to enable accelerating shutter
+clicks. Optional `texture.rotor` and `shutter.stop` files add a low layer and a release.
+Other optional names include `cash`, `count.drawer`, `texture.rise`, `hit.boom`,
+`hit.ring`, `hit.tail`, `hit.press`, `text.lock` and `suspend.pull`. Missing layers
+are skipped or replaced with compatible sounds from the same folder.
 
 The sound director runs locally. It uses timing, text rules, caption roles and 400 ms loudness
 measurements. It can leave a personal introduction clear, build into a question, punctuate

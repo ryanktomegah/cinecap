@@ -1,3 +1,4 @@
+import { foregroundSpans, foregroundTimeline, fitForeground } from './foreground.js';
 // OWNER: Motion & Render team. Node-only: renders caption frames with @napi-rs/canvas and streams
 // raw RGBA to ffmpeg over stdin (with backpressure).
 //
@@ -476,7 +477,7 @@ export async function openTimelineMattes(ref: MatteRef): Promise<MatteSource> {
   if (typeof open !== 'function') {
     throw new Error(
       `This timeline has person mattes (${ref.path}) for text behind the speaker, but this build cannot read them ` +
-        '(vision openMattes is missing). Render with depth off, or pass mattes explicitly.',
+        '(vision openMattes is missing). Rebuild Cinecap or supply person mattes.',
     );
   }
   return await (open as (r: MatteRef) => MatteSource | Promise<MatteSource>)(ref);
@@ -492,18 +493,31 @@ export function wantsInvert(timeline: Timeline): boolean {
 }
 
 export function wantsDepth(timeline: Timeline): boolean {
-  return timeline.groups.some((g) => g.words.some((w) => w.depth === 'behind'));
+  return timeline.groups.some(g => g.words.length > 0 && g.endMs > g.startMs);
 }
 
 export async function renderVideo(timeline: Timeline, opts: EncodeOptions): Promise<void> {
   const t0 = performance.now();
   let mattes = opts.mattes ?? null;
   let ownMattes = false;
-  if (!mattes && timeline.mattes && wantsDepth(timeline)) {
-    mattes = await openTimelineMattes(timeline.mattes);
+  timeline = foregroundTimeline(timeline);
+  let fit = false;
+  if (!mattes && wantsDepth(timeline)) {
+    const spans = foregroundSpans(timeline.groups);
+    const ref = timeline.mattes;
+    if (!ref || spans.some(s => !ref.spans.some(r => r.fromMs <= s.fromMs && r.toMs >= Math.min(s.toMs, timeline.video.durationMs)))) {
+      const { computeMattes } = await import('../vision/index.js');
+      timeline.mattes = await computeMattes(timeline.video.path, spans);
+      fit = true;
+    }
+    mattes = await openTimelineMattes(timeline.mattes!);
     ownMattes = true;
   }
   try {
+    if (fit && mattes) {
+      const source = mattes;
+      timeline.groups = timeline.groups.map(g => fitForeground(g, timeline.video, source, [], false));
+    }
     await renderFrames(timeline, opts, mattes, ownMattes ? timeline.mattes! : null, t0);
   } finally {
     if (ownMattes) mattes?.close();

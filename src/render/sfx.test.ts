@@ -3,7 +3,7 @@ import { wordAppearMs } from './animate.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { MIN_GAP_MS, bundledSfxDir, sfxCues, sfxFiles, sfxMix, soundInfo } from './sfx.js';
+import { MIN_GAP_MS, bundledSfxDir, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays } from './sfx.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -339,5 +339,153 @@ describe('sound direction', () => {
     const { gain } = soundInfo(x, 48000, 2);
     expect(gain).toBeGreaterThan(0);
     expect(gain).toBeLessThanOrEqual(0.55);
+  });
+});
+
+describe('automatic foley', () => {
+  const kit = new Set(['shutter', 'shutter.stop', 'texture.rotor', 'hit', 'hit.boom', 'lift',
+    'text', 'text.lock', 'hit.press', 'whoosh.reverse', 'count', 'cash', 'texture.drift']);
+  function speech(text: string, spacing = 350) {
+    const words = text.split(' ').map((text, i) => word(500 + i * spacing, { text }));
+    const t = timeline(words.map((w, i) => group(i, [w])), undefined);
+    t.video.durationMs = words.at(-1)!.endMs + 300;
+    return t;
+  }
+  const plan = (t: Timeline, names = kit, momentary: number[] = []) =>
+    arrangeSound(t, sfxCues(t, names), names, { voiceDb: 0, momentary });
+
+  it('follows three clauses across captions, accelerating only inside the last clause', () => {
+    const t = speech('each new city each new street each new shop in town.');
+    const result = plan(t);
+    expect(result.filter(c => c.reason === 'list').map(c => c.atMs)).toEqual([460, 1510, 2560]);
+    const times = result.filter(c => c.reason === 'list build').map(c => c.atMs);
+    expect(times.length).toBeGreaterThan(2);
+    const gaps = times.slice(1).map((x, i) => x - times[i]!);
+    expect(gaps.at(-1)!).toBeLessThan(gaps[0]!);
+    expect(times.at(-1)!).toBeLessThan(t.groups.at(-1)!.words[0]!.endMs);
+    expect(result.filter(c => c.reason === 'list release').map(c => c.kind)).toEqual(['texture.rotor', 'shutter.stop']);
+    expect(plan(t)).toEqual(result);
+    t.style.sfxText = false;
+    expect(plan(t).some(c => c.kind.startsWith('shutter'))).toBe(false);
+  });
+
+  it('reserves shutter sequences for rhythmic lists, not hesitations or ordinary captions', () => {
+    for (const t of [speech('each each each one'), speech('first stop second stop third stop', 2000),
+      speech('So we drove home together after our long walk.')]) {
+      expect(plan(t).some(c => c.kind.startsWith('shutter'))).toBe(false);
+    }
+    expect(plan(speech('camera')).some(c => c.kind === 'shutter')).toBe(true);
+  });
+
+  it('uses the actual word across a change in caption grouping and respects the local kit', () => {
+    const t = speech('we face a crisis today');
+    const regrouped = { ...t, groups: [group(0, t.groups.flatMap(g => g.words))] };
+    for (const edit of [t, regrouped]) {
+      const danger = plan(edit).filter(c => c.reason === 'danger');
+      expect(danger.map(c => c.kind)).toEqual(['lift', 'hit', 'hit.boom']);
+      expect(danger.map(c => c.atMs)).toEqual([1510, 1545, 1640]);
+      expect(plan(edit, new Set(['hit'])).map(c => c.kind)).toEqual(['hit']);
+      expect(plan(edit, kit, Array(30).fill(-39)).some(c => c.reason)).toBe(false);
+    }
+  });
+
+  it('keeps dramatic stacks off negated risks and separates phrases across stops', () => {
+    const t = speech('no danger. Black. Hole. Aucun risque.');
+    expect(plan(t).filter(c => c.reason === 'danger' || c.reason === 'uncertainty')).toEqual([]);
+  });
+
+  it('caps a short click after cue gain and stereo balance, even in a preview', () => {
+    const impulse = new Float32Array(4800);
+    impulse[100] = 1;
+    const info = soundInfo(impulse, 48000, 2);
+    const cues = [{ kind: 'shutter', gain: 0.35, atMs: 1200, pan: 0.25, reason: 'list' }];
+    const files = { shutter: [['snap.wav']] };
+    const opts = { fromMs: 1000, durMs: 600, info: { 'snap.wav': info } };
+    const [play] = soundPlays(cues, files, opts);
+    expect(play!.startMs).toBe(200 - info.peakMs);
+    expect(play!.gain).toBeGreaterThan(info.gain * cues[0]!.gain);
+    expect(play!.gain * Math.sqrt(1.25)).toBeCloseTo(0.4);
+    const mix = sfxMix(cues, files, { ...opts, firstInput: 0, voice: null });
+    expect(mix!.graph).toContain('pan=stereo');
+  });
+
+  it('adds detail without changing the original cues or exceeding the target', () => {
+    const t = speech('every single day brings new ideas and different directions for every creative person out there', 650);
+    const normal = plan(t);
+    expect(normal.length).toBeGreaterThan(0);
+    t.style.sfxDensity = 1;
+    expect(plan(t)).toEqual(normal);
+    t.style.sfxDensity = 2.5;
+    const rich = plan(t);
+    expect(rich.length).toBeGreaterThan(normal.length);
+    expect(rich.length).toBeLessThanOrEqual(Math.round(normal.length * 2.5));
+    expect(rich).toEqual(expect.arrayContaining(normal));
+    expect(plan(t)).toEqual(rich);
+    expect(rich.every(c => kit.has(c.kind))).toBe(true);
+    expect(rich.map(c => c.atMs)).toEqual(rich.map(c => c.atMs).sort((a, b) => a - b));
+    t.style.sfxDensity = 3.1;
+    expect(() => plan(t)).toThrow(/sfxDensity/);
+  });
+
+  it('keeps added layers from echoing nearby sounds even with a small kit', () => {
+    const t = speech('but never again. but never again. but never again. but never again.', 820);
+    const names = new Set(['hit', 'whoosh', 'whoosh.soft', 'text', 'open']);
+    const base = plan(t, names);
+    t.style.sfxDensity = 3;
+    const cues = plan(t, names);
+    expect(cues.length).toBeGreaterThan(base.length);
+    for (const c of cues) {
+      if (base.some(b => b.kind === c.kind && b.atMs === c.atMs)) continue;
+      expect(cues.some(b => b !== c && b.kind === c.kind && Math.abs(b.atMs - c.atMs) < 3900)).toBe(false);
+    }
+  });
+
+  it('reserves swells for the opening in the tactile palette and respects manual sound', () => {
+    const names = new Set([...kit, 'type', 'typeline', 'text.solid', 'text.cam', 'open.swell', 'whoosh.slice']);
+    const t = speech('every single day brings new ideas but never enough time. '.repeat(12).trim(), 500);
+    t.style.sfxDensity = 2.6;
+    t.style.sfxPalette = 'tactile';
+    const cues = plan(t, names);
+    expect(cues.filter(c => /^(text|type|shutter)/.test(c.kind)).length).toBeGreaterThan(cues.length * .7);
+    expect(cues.some(c => c.kind === 'shutter')).toBe(true);
+    expect(cues.filter(c => c.kind.startsWith('open')).length).toBeLessThanOrEqual(1);
+    expect(cues.filter(c => c.kind.startsWith('whoosh')).length).toBeLessThanOrEqual(1);
+    expect(cues.filter(c => c.atMs >= 4000 && /^(lift|open|suspend)/.test(c.kind))).toHaveLength(0);
+    t.groups[1]!.words[0]!.sound = 'lift';
+    // The directed timeline already contains the optional text layer.
+    // The palette must preserve the entire editor-selected mix.
+    expect(plan(t, names)).toEqual(sfxCues(t, names));
+    expect(plan(t, names).some(c => c.kind === 'lift')).toBe(true);
+  });
+
+  it('respects quiet moments, disabled text and manual sounds at maximum density', () => {
+    const t = speech('we face danger but every new story keeps moving slowly today', 650);
+    t.style.sfxDensity = 3;
+    t.style.sfxText = false;
+    const quiet = Array(100).fill(-38);
+    quiet.fill(-16, 0, 22);
+    const cues = plan(t, kit, quiet);
+    expect(cues.some(c => /^(text|shutter|type)/.test(c.kind))).toBe(false);
+    expect(cues.filter(c => c.reason).every(c => c.atMs < 2200)).toBe(true);
+    t.groups[2]!.words[0]!.sound = 'cash';
+    expect(plan(t).map(c => c.kind)).toEqual(['cash']);
+  });
+
+  it('allows manual direction to override a full automatic stack', () => {
+    const t = speech('we unlock a door');
+    expect(plan(t).filter(c => c.reason).map(c => c.kind)).toEqual(['text.lock', 'hit.press']);
+    t.groups[1]!.words[0]!.sound = 'cash';
+    t.style.sfxText = false;
+    expect(plan(t).map(c => c.kind)).toEqual(['cash']);
+  });
+
+  it('distinguishes price, quantity, risk and a closing question', () => {
+    const t = speech('le prix des livres 30 euros avec un risque pour nous pourquoi le faire maintenant?');
+    const reasons = plan(t).map(c => c.reason);
+    expect(reasons).toContain('money');
+    expect(reasons).toContain('quantity');
+    expect(reasons).toContain('uncertainty');
+    expect(reasons).toContain('question turn');
+    expect(reasons).toContain('question landing');
   });
 });

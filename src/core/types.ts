@@ -305,8 +305,7 @@ export interface StyleOptions {
   lockupDensity?: number;
   /** A plain caption: the whole phrase cuts on and off together, with no entrance or exit. */
   plain?: boolean;
-  /** Text behind the speaker. 'off' = never; 'auto' = big key words may tuck behind the person
-   *  when the legibility guard passes; 'always' = any word may, still guarded. ['off'] */
+  /** Layout hint. Legacy 'off' and 'auto' timelines are upgraded on export. */
   depth?: 'off' | 'auto' | 'always';
   /** Largest share of a word's ink the person may cover (legibility guard). [0.25] */
   depthMaxCover?: number;
@@ -333,6 +332,10 @@ export interface StyleOptions {
   sfx?: boolean | string;
   /** Effects trim in dB relative to the automatic mix. [0] */
   sfxDb?: number;
+  /** Target cue count relative to standard direction (1–3). Does not raise the master. */
+  sfxDensity?: number;
+  /** Mechanical key and camera accents, with a single opening rise. */
+  sfxPalette?: 'cinematic' | 'tactile';
   /** Select an alternate sound arrangement independently of the visual seed. */
   soundTake?: number;
   /** With sfx: the texture layer (the folder's `text`, `type`, `typeline` files) between the big moments. On unless false. */
@@ -501,6 +504,7 @@ export const DEFAULT_GROUPING: GroupingOptions = {
 };
 
 export const DEFAULT_STYLE: StyleOptions = {
+  depth: 'always',
   font1: 'Montserrat',
   font2: null,
   colorOverride: null,

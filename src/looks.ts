@@ -83,7 +83,7 @@ export async function looksSheet(job: LooksJob): Promise<LooksResult> {
     input: job.input, preset, transcript: job.transcript, model: job.model, language: job.language, vocab: job.vocab,
     ...window,
     // A sample shows what the look can do: every caption composed, nothing that needs a slow matte.
-    style: { depth: 'off', lockupDensity: 1, fxAuto: false },
+    style: { depth: 'always', lockupDensity: 1, fxAuto: false },
     log: () => {},
   });
 
@@ -274,7 +274,7 @@ export async function looksReel(job: ReelJob): Promise<{ output: string; section
   try {
     // The first section tells us the frame size and length; sections are planned on the speech.
     const probe = await captionVideo({ input: job.input, preset: names[0], transcript: job.transcript, model: job.model, language: job.language, vocab: job.vocab,
-      fromMs: 0, toMs: 2000, style: { depth: 'off' }, log: () => {} }).catch(() => null);
+      fromMs: 0, toMs: 2000, style: { depth: 'always' }, log: () => {} }).catch(() => null);
     const durationMs = probe?.scene.video.durationMs ?? transcript.words[transcript.words.length - 1]!.endMs + 600;
     const size = probe?.scene.video ?? { width: 1920, height: 1080 };
     // Fewer looks than asked when the speech is too short to give each one a few seconds.

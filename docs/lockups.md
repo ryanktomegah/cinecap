@@ -104,8 +104,8 @@ area and the renderer.
 - **Glue words** are the `minor` tier that emphasis already assigns (function words).
 - **Stops** (`. , ; :`) at the end of a word are dropped; `?` and `!` stay.
 - **Colour:** the payoff word takes the accent picked from the footage (`--accent` overrides).
-- **Behind the speaker:** with `depth: 'auto'` the heavy words at least 0.6 × the block's biggest
-  may be drawn behind the person, guarded frame by frame like any other look.
+- **Behind the speaker:** the whole block passes behind the person on every export (`src/render/foreground.ts`).
+  `depth: 'auto'` only told the layout which heavy words to tuck, those at least 0.6 × the block's biggest.
 - **Motion** (`animation: 'fade'`): glue words cut on; heavy words fade in place over 300 ms
   along 1 − (1 − t)². Earlier words stay while later ones arrive.
 - **Seed:** a hash of `style.seed` and the phrase, so a phrase always composes the same way and
