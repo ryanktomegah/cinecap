@@ -257,17 +257,22 @@ export function personalSfxDir(env: Record<string, string | undefined> = process
   return hasSounds(dir) ? dir : undefined;
 }
 
-let ownDir: string | undefined;
-let onOwnDir: ((dir: string, sounds: number) => void) | undefined;
+let ownDir: (() => string | undefined) | undefined;
+let notice: ((text: string) => void) | undefined;
+let told = false;
 /**
  * Make `dir` the folder a plain `sfx: true` plays (undefined: the built-in sounds again). The
- * command line calls this once with personalSfxDir(), so every assistant and every command on one
- * machine plays the same sounds. Library callers keep the built-in ones unless they call it.
- * `onUse` is told the first time the folder is actually used.
+ * command line passes personalSfxDir here, so every assistant and every command on one machine
+ * plays the same sounds. Library callers keep the built-in ones unless they call it. A function
+ * is only called when a plain sfx needs the folder: a mistake in it cannot stop a command that
+ * names its own folder or plays no sound. `onNotice` gets one line the first time the folder is
+ * used, and one for sounds that no file can play.
  */
-export function useSfxDir(dir: string | undefined, onUse?: (dir: string, sounds: number) => void): void {
-  ownDir = dir;
-  onOwnDir = onUse;
+export function useSfxDir(dir: string | (() => string | undefined) | undefined, onNotice?: (text: string) => void): void {
+  let found: { dir: string | undefined } | undefined;
+  ownDir = typeof dir === 'function' ? () => (found ??= { dir: dir() }).dir : dir ? () => dir : undefined;
+  notice = onNotice;
+  told = false;
 }
 
 /**
@@ -277,12 +282,13 @@ export function useSfxDir(dir: string | undefined, onUse?: (dir: string, sounds:
  * kind take them in turn, so three bar wipes don't sound the same.
  */
 export function sfxFiles(dir?: string): Record<string, string[][]> {
-  const root = dir ?? ownDir ?? bundledSfxDir();
+  const own = dir ? undefined : ownDir?.();
+  const root = dir ?? own ?? bundledSfxDir();
   if (!existsSync(root)) throw new Error(`Sound folder not found: ${root}`);
   const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e))).sort();
-  if (!dir && ownDir && onOwnDir) {
-    onOwnDir(root, names.length);
-    onOwnDir = undefined;
+  if (own && !told) {
+    told = true;
+    notice?.(`your own folder: ${root} (${names.length} files)`);
   }
   const out: Record<string, string[][]> = {};
   const recipe = /^([a-z]+(?:\.[a-z]+)?)(?:\.(\d+))?([-_ ].*)?$/;
@@ -364,6 +370,9 @@ export async function prepareSound(ffmpeg: string, timeline: Timeline, hasSource
   const climbs = Object.fromEntries(climbing.map((k) => [k, Math.max(0, ...files[k]![0]!.map((f) => measured[f]!.peakMs))]));
   const cues = sfx ? arrangeSound(timeline, candidates, names, levels, climbs)
     .map((c) => ({ ...c, kind: recipeFor(files, c.kind) })) : [];
+  // A word directed with a sound this folder has nothing for would stay silent without a word.
+  const silent = [...new Set(cues.map((c) => c.kind).filter((k) => !Object.hasOwn(files, k)))];
+  if (silent.length) notice?.(`no file for ${silent.join(', ')}: ${silent.length > 1 ? 'those sounds play' : 'that sound plays'} nothing`);
   if (sfxDb != null && (!Number.isFinite(sfxDb) || sfxDb < -24 || sfxDb > 6)) throw new Error('sfxDb must be between -24 and 6');
   const info = { ...measured, ...await analyzeSounds(ffmpeg, cues.flatMap((cue) => files[cue.kind]?.flat() ?? []).filter((f) => !measured[f])) };
   // A long custom rise may move the actual impact past the word. Protect that

@@ -291,13 +291,24 @@ describe('the user\'s own sound folder', () => {
     const own = mkdtempSync(join(tmpdir(), 'own-'));
     writeFileSync(join(own, 'type.wav'), '');
     writeFileSync(join(own, 'shutter.wav'), '');
-    const told: Array<[string, number]> = [];
+    const told: string[] = [];
     try {
-      useSfxDir(own, (dir, n) => told.push([dir, n]));
+      useSfxDir(own, (text) => told.push(text));
       expect(Object.keys(sfxFiles()).sort()).toEqual(['shutter', 'type']);
       expect(sfxFiles().type).toEqual([[join(own, 'type.wav')]]);
-      expect(told).toEqual([[own, 2]]);
+      expect(told).toEqual([`your own folder: ${own} (2 files)`]);
       expect(Object.keys(sfxFiles(bundledSfxDir()))).toContain('pop');
+      // A folder given as a function is looked up once, and only when a plain sfx needs it.
+      let asked = 0;
+      useSfxDir(() => (asked++, own));
+      expect(Object.keys(sfxFiles(bundledSfxDir()))).toContain('pop');
+      expect(asked).toBe(0);
+      sfxFiles();
+      sfxFiles();
+      expect(asked).toBe(1);
+      useSfxDir(() => { throw new Error('CINECAP_SFX_DIR has no sound files'); });
+      expect(Object.keys(sfxFiles(bundledSfxDir()))).toContain('pop'); // a named folder is never stopped by it
+      expect(() => sfxFiles()).toThrow(/no sound files/);
     } finally {
       useSfxDir(undefined);
     }

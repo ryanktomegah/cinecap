@@ -132,8 +132,8 @@ program
   .description('Cinematic captions for talking-head video: word-timed, emphasis-aware, placed around the face.')
   .version('0.3.0');
 // One machine, one set of sounds: a plain --sfx plays the user's own folder when they keep one.
-program.hook('preAction', () => {
-  useSfxDir(personalSfxDir(), (dir, n) => process.stderr.write(`• sounds  your own folder: ${dir} (${n} files)\n`));
+program.hook('preAction', (_program, command) => {
+  useSfxDir(() => personalSfxDir(), command.opts().quiet ? undefined : (text) => process.stderr.write(`• sounds  ${text}\n`));
 });
 
 program
