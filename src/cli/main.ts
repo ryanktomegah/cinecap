@@ -151,7 +151,7 @@ program
   .option('--font-file <path>', 'register an extra .ttf/.otf file or folder (repeatable)', collect, [] as string[])
   .option('--color <hex>', 'one colour for every word (turns off scene colours)', hex)
   .option('--fx <list>', 'key-word effects. auto (default outside visual direction): an editor mixes invert, bar and glitch by meaning (punchline, number, question), each rare. none: no effects. Or a comma list (invert, bar, glitch, all) put on every key word', fxList)
-  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sfx [folder]', 'sound effects from this folder; with none, your own sounds in ~/.config/cinecap/sfx if any, else the built-in ones')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
   .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
@@ -330,7 +330,7 @@ program
   .description('audition a timeline as a WAV and print the cue list as JSON')
   .argument('<timeline>', 'timeline JSON from --timeline')
   .requiredOption('-o, --output <file>', 'output .wav')
-  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sfx [folder]', 'sound effects from this folder; with none, your own sounds in ~/.config/cinecap/sfx if any, else the built-in ones')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
   .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
@@ -353,7 +353,7 @@ program
   .description('render a saved (and possibly hand-edited) timeline JSON')
   .argument('<timeline>', 'timeline JSON from --timeline')
   .requiredOption('-o, --output <file>', 'output video')
-  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sfx [folder]', 'sound effects from this folder; with none, your own sounds in ~/.config/cinecap/sfx if any, else the built-in ones')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
   .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');
@@ -447,7 +447,7 @@ program
   .option('--count <n>', 'or just how many looks, 2 to 6: cinecap picks them (default 3)', num(1, 13))
   .option('--seed <n>', 'another take: different passage lengths and block arrangements', num(0, 1e9))
   .addOption(new Option('--pace <pace>', 'attention: the look changes every caption or two (1.5 to 3.5 s, longer for looks that need it); calm: passages of 4 to 11 s').choices(['attention', 'calm']).default('attention'))
-  .option('--sfx [folder]', 'choose a sound folder, or use the built-in sounds')
+  .option('--sfx [folder]', 'sound effects from this folder; with none, your own sounds in ~/.config/cinecap/sfx if any, else the built-in ones')
   .option('--sound-take <n>', 'select a repeatable alternate sound arrangement without changing captions', soundTake)
   .option('--sfx-palette <name>', 'tactile (keys, taps and shutters; default) or cinematic (the wider range)', (name: string) => {
     if (name !== 'cinematic' && name !== 'tactile') throw new Error('Unknown sound palette');

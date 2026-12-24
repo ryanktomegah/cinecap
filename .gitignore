@@ -8,3 +8,20 @@ test/fixtures/*.mp4
 test/fixtures/*.mov
 test/fixtures/*
 !test/fixtures/README.md
+
+# Local tool folders and caches
+.claude
+.tmp
+.build
+.vitest
+.ruff_cache
+__pycache__
+
+# Rendered video and audio. They can carry your own private sounds (see "Your own sounds by
+# default" in the README): keep them out of the project and out of any package.
+*.mp4
+*.mov
+*.webm
+*.m4a
+*.mp3
+*.wav

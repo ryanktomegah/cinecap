@@ -286,9 +286,12 @@ The previous CC0 sounds are in `assets/sfx/classic`.
 
 **Your own sounds by default.** Put your sound files in `~/.config/cinecap/sfx` and every command
 that uses `--sfx` without a folder plays them instead of the built-in ones; cinecap prints the
-folder it used. This way one machine always gets the same sounds, whoever or whatever runs the
-command. `CINECAP_SFX_DIR=/some/folder` names another folder, and `CINECAP_SFX_DIR=builtin` goes
-back to the built-in sounds.
+folder it used (not with `--quiet`). This way one machine always gets the same sounds, whoever or
+whatever runs the command. `CINECAP_SFX_DIR=/some/folder` names another folder.
+
+`CINECAP_SFX_DIR=builtin` goes back to the built-in sounds for one command. Use it for anything
+you publish as an example of cinecap itself, or whenever your own folder holds sounds you may not
+share: they end up inside every video and WAV made with them.
 
 **Direct a word yourself.** Set a word's `"sound": "open.air"` or another recipe name
 in the timeline to take over the main cues. A name the kit doesn't have plays the closest
