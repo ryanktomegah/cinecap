@@ -284,6 +284,12 @@ play with `hit.wav` and share its gain budget. The folder can also contain `clos
 `whoosh`, `pop`, `text`, `typeline`, `count`, `suspend`, `resolve` and `lift`.
 The previous CC0 sounds are in `assets/sfx/classic`.
 
+**Your own sounds by default.** Put your sound files in `~/.config/cinecap/sfx` and every command
+that uses `--sfx` without a folder plays them instead of the built-in ones; cinecap prints the
+folder it used. This way one machine always gets the same sounds, whoever or whatever runs the
+command. `CINECAP_SFX_DIR=/some/folder` names another folder, and `CINECAP_SFX_DIR=builtin` goes
+back to the built-in sounds.
+
 **Direct a word yourself.** Set a word's `"sound": "open.air"` or another recipe name
 in the timeline to take over the main cues. A name the kit doesn't have plays the closest
 sound of the same family. Set `style.sfxText` to `false` to silence

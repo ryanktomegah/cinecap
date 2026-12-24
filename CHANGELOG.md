@@ -13,6 +13,8 @@
 - **`--sfx-palette`.** `tactile`, the default, is mostly key taps, typing and camera shutters, with a
   rise only at the opening. This also changes timelines saved without a palette and your own sound
   folders; `--sfx-palette cinematic` brings back the wider arrangement of 0.3.0.
+- **Your own sounds by default.** Sound files in `~/.config/cinecap/sfx` (or the folder named by
+  `CINECAP_SFX_DIR`) replace the built-in ones whenever `--sfx` names no folder.
 - **`--sfx-density 1` to `3`.** How full the arrangement is, without a louder mix. Plain `--sfx` now
   gives the full design (2.6); the `cinematic` palette keeps 1.
 - **`cinecap mix` takes the sound options** (`--sfx`, `--sfx-palette`, `--sfx-density`, `--sfx-db`,

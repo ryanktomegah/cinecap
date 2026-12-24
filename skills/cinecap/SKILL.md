@@ -239,7 +239,7 @@ readable, face-clear caption. Never approve a face collision to make text bigger
 | `--safe-area social`, `--safe-area none` | Enforce the strict social margins or disable reserved app UI bands; the portrait default can use the lower chest fallback |
 | `--avoid text,objects` | What captions keep clear of besides faces (always): text, objects, salient (default all), or `none` |
 | `--fx invert,bar,glitch` (or `all`) | Key-word effects: picture negative in the letters, a bar wipe, a glitch. Use one or two, not all: mixed together they look messy |
-| `--sfx [folder]` | Adaptive effects from the bundled kit or a local folder. Use named variants like `open.air.wav`. |
+| `--sfx [folder]` | Sound effects. **Use it plain, with no folder, palette or density, unless the user asks for something else:** the defaults are the designed arrangement, and with no folder cinecap plays the user's own sounds in `~/.config/cinecap/sfx` when that folder holds any (it says so on stderr), else the built-in kit. A folder you name replaces both. |
 | `--sound-take <n>` | Repeatable arrangement independent of captions. Audition with `cinecap sound timeline.json --sound-take 1 -o take.wav` and read the cue list from stdout. |
 | `--sfx-db <dB>` | Trim effects from −24 to +6 dB. |
 | `--sfx-palette <name>` | `tactile` (default): mostly key taps, typing and camera shutters, with a rise only at the opening. `cinematic`: the wider range. |

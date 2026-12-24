@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { SOCIAL_SAFE_AREA, type CaptionGroup, type PositionPreset, type SafeArea, type StyleOptions, type Timeline } from '../core/types.js';
 import { registerFonts } from '../layout/index.js';
 import { auditionSound } from '../render/encode.js';
+import { personalSfxDir, useSfxDir } from '../render/sfx.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
 import { captionVideo, defaultOutput, getTranscript, renderTimelineFile, type LlmConfig } from '../pipeline.js';
@@ -130,6 +131,10 @@ program
   .name('cinecap')
   .description('Cinematic captions for talking-head video: word-timed, emphasis-aware, placed around the face.')
   .version('0.3.0');
+// One machine, one set of sounds: a plain --sfx plays the user's own folder when they keep one.
+program.hook('preAction', () => {
+  useSfxDir(personalSfxDir(), (dir, n) => process.stderr.write(`• sounds  your own folder: ${dir} (${n} files)\n`));
+});
 
 program
   .command('caption', { isDefault: true })

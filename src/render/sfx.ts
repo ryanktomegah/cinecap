@@ -2,7 +2,8 @@
 // then balance each transient and its layers against that reference.
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Timeline } from '../core/types.js';
 import { groupStyle, wordAppearMs } from './animate.js';
@@ -233,6 +234,42 @@ export function bundledSfxDir(): string {
   throw new Error('cinecap: bundled sounds folder (assets/sfx) not found');
 }
 
+const hasSounds = (dir: string) => {
+  try {
+    return readdirSync(dir).some((n) => EXT.some((e) => n.toLowerCase().endsWith(e)));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The user's own sound folder, when they keep one: `CINECAP_SFX_DIR`, else `~/.config/cinecap/sfx`
+ * with at least one sound in it. `CINECAP_SFX_DIR=builtin` (or empty) keeps the built-in sounds.
+ */
+export function personalSfxDir(env: Record<string, string | undefined> = process.env, home = homedir()): string | undefined {
+  const named = env.CINECAP_SFX_DIR;
+  if (named !== undefined) {
+    if (!named || named === 'builtin') return undefined;
+    if (!hasSounds(named)) throw new Error(`CINECAP_SFX_DIR has no sound files: ${named}`);
+    return resolve(named);
+  }
+  const dir = join(env.XDG_CONFIG_HOME || join(home, '.config'), 'cinecap', 'sfx');
+  return hasSounds(dir) ? dir : undefined;
+}
+
+let ownDir: string | undefined;
+let onOwnDir: ((dir: string, sounds: number) => void) | undefined;
+/**
+ * Make `dir` the folder a plain `sfx: true` plays (undefined: the built-in sounds again). The
+ * command line calls this once with personalSfxDir(), so every assistant and every command on one
+ * machine plays the same sounds. Library callers keep the built-in ones unless they call it.
+ * `onUse` is told the first time the folder is actually used.
+ */
+export function useSfxDir(dir: string | undefined, onUse?: (dir: string, sounds: number) => void): void {
+  ownDir = dir;
+  onOwnDir = onUse;
+}
+
 /**
  * The sound recipes for each kind found in `dir` (bundled when undefined). A recipe is a stack of
  * files played together: its main file `kind.ext`, then its layers `kind-*.ext` by name. A kind
@@ -240,9 +277,13 @@ export function bundledSfxDir(): string {
  * kind take them in turn, so three bar wipes don't sound the same.
  */
 export function sfxFiles(dir?: string): Record<string, string[][]> {
-  const root = dir ?? bundledSfxDir();
+  const root = dir ?? ownDir ?? bundledSfxDir();
   if (!existsSync(root)) throw new Error(`Sound folder not found: ${root}`);
   const names = readdirSync(root).filter((n) => EXT.some((e) => n.toLowerCase().endsWith(e))).sort();
+  if (!dir && ownDir && onOwnDir) {
+    onOwnDir(root, names.length);
+    onOwnDir = undefined;
+  }
   const out: Record<string, string[][]> = {};
   const recipe = /^([a-z]+(?:\.[a-z]+)?)(?:\.(\d+))?([-_ ].*)?$/;
   const stem = (n: string) => recipe.exec(n.slice(0, n.lastIndexOf('.')).toLowerCase());

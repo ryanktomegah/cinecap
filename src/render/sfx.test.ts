@@ -3,8 +3,8 @@ import { wordAppearMs } from './animate.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from '../core/types.js';
 import type { LaidOutGroup, LaidOutWord, StyleOptions, Timeline } from '../core/types.js';
-import { MIN_GAP_MS, bundledSfxDir, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays } from './sfx.js';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { MIN_GAP_MS, bundledSfxDir, personalSfxDir, recipeFor, sfxCues, sfxFiles, sfxMix, soundInfo, soundPlays, useSfxDir } from './sfx.js';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -266,6 +266,42 @@ describe('key-word sounds', () => {
     expect(m.graph).not.toContain('atrim=start'); // nothing cut off the riser
     expect(m.graph).toContain('adelay=0:all=1'); // the riser starts with the video
     expect(m.graph).toContain('adelay=2800:all=1'); // the hit lands on its peak
+  });
+});
+
+describe('the user\'s own sound folder', () => {
+  it('is found in ~/.config/cinecap/sfx or named by CINECAP_SFX_DIR, and only when it holds sounds', () => {
+    const home = mkdtempSync(join(tmpdir(), 'home-'));
+    expect(personalSfxDir({}, home)).toBeUndefined();
+    const own = join(home, '.config', 'cinecap', 'sfx');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'README.txt'), '');
+    expect(personalSfxDir({}, home)).toBeUndefined(); // a folder without sounds changes nothing
+    writeFileSync(join(own, 'type.wav'), '');
+    expect(personalSfxDir({}, home)).toBe(own);
+    const xdg = mkdtempSync(join(tmpdir(), 'xdg-'));
+    expect(personalSfxDir({ XDG_CONFIG_HOME: xdg }, home)).toBeUndefined();
+    expect(personalSfxDir({ CINECAP_SFX_DIR: 'builtin' }, home)).toBeUndefined();
+    expect(personalSfxDir({ CINECAP_SFX_DIR: '' }, home)).toBeUndefined();
+    expect(personalSfxDir({ CINECAP_SFX_DIR: own }, mkdtempSync(join(tmpdir(), 'other-')))).toBe(own);
+    expect(() => personalSfxDir({ CINECAP_SFX_DIR: xdg }, home)).toThrow(/no sound files/);
+  });
+
+  it('replaces the built-in sounds for a plain sfx, says so once, and never for a named folder', () => {
+    const own = mkdtempSync(join(tmpdir(), 'own-'));
+    writeFileSync(join(own, 'type.wav'), '');
+    writeFileSync(join(own, 'shutter.wav'), '');
+    const told: Array<[string, number]> = [];
+    try {
+      useSfxDir(own, (dir, n) => told.push([dir, n]));
+      expect(Object.keys(sfxFiles()).sort()).toEqual(['shutter', 'type']);
+      expect(sfxFiles().type).toEqual([[join(own, 'type.wav')]]);
+      expect(told).toEqual([[own, 2]]);
+      expect(Object.keys(sfxFiles(bundledSfxDir()))).toContain('pop');
+    } finally {
+      useSfxDir(undefined);
+    }
+    expect(Object.keys(sfxFiles())).toContain('pop'); // the library default is the built-in folder
   });
 });
 
