@@ -101,9 +101,10 @@ type Listing = ReturnType<ReturnType<typeof frameReader>['done']>;
 
 /**
  * Runs ffmpeg and reads the framecrc listing it writes to its standard output, and with `two`
- * the second one it writes to pipe:3.
+ * the second one it writes to pipe:3. With `whatever`, what was listed stands even when ffmpeg
+ * ends in an error.
  */
-function listed(ffmpeg: string, args: string[], two = false): Promise<[Listing, Listing]> {
+function listed(ffmpeg: string, args: string[], two = false, whatever = false): Promise<[Listing, Listing]> {
   return new Promise((resolve, reject) => {
     const readers = [frameReader(HEARD_HZ), frameReader(HEARD_HZ)] as const;
     const child = spawn(ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe', ...(two ? ['pipe' as const] : [])] });
@@ -112,7 +113,7 @@ function listed(ffmpeg: string, args: string[], two = false): Promise<[Listing, 
     (child.stdio[3] as Readable | undefined)?.setEncoding('utf8').on('data', (chunk: string) => readers[1].push(chunk));
     child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { said = (said + chunk).slice(-2000); });
     child.on('error', reject);
-    child.on('close', (code) => code === 0
+    child.on('close', (code) => code === 0 || whatever
       ? resolve([readers[0].done(), readers[1].done()])
       : reject(new Error(`${ffmpeg} exited with code ${String(code)}: ${said.trim()}`)));
   });
@@ -156,7 +157,9 @@ export interface SoundClock {
  * A silence that would run more than a second past the end of the picture is not put in, and
  * nothing after it is looked at: one flipped bit can ask for an hour of it, and whatever
  * follows has no picture to be in step with. The silences before it stand. That needs the
- * picture's length: without it only the limits of three hours and 2000 holes are left.
+ * picture's length: without it only the limits of three hours and 2000 holes are left. Past
+ * those, or when the skips take more than seven hours of track to watch, the track is read as
+ * it came.
  */
 export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Picture = {}): SoundClock {
   const n = frames.length;
@@ -176,9 +179,11 @@ export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Pictu
   const silences: Silence[] = [];
   let added = 0;
   let unsteady = false;
-  // Timestamps built to be watched to the end of the track at every frame would take minutes:
-  // past this many looks they are not followed at all.
-  let looks = 64 * n + 100000;
+  // Skips that are put in are watched for their own length and a second each: three hours and
+  // 2000 seconds at the most. Twice that is left for the ones that are not; timestamps that take
+  // more watching than that (built to be watched to the end of the track at every frame, they
+  // would take minutes) are not followed at all.
+  let watch = 2 * (MOST_S + MOST_HOLES * STAYS_S) * sampleRate;
   for (let i = 0; i < n; i++) {
     const step = i === 0 ? Infinity : frames[i]!.at - (frames[i - 1]!.at + frames[i - 1]!.samples);
     if (step <= -hole) unsteady = true;
@@ -186,8 +191,8 @@ export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Pictu
     if (step < hole || lead <= slack) continue;
     // The least the frames after it are ahead by, over the skip's own length and a little more.
     let least = lead;
-    for (let j = i + 1; j < n && starts[j]! < starts[i]! + lead + stays && least > slack; j++, looks--) least = Math.min(least, ahead[j]! - added);
-    if (looks < 0) return { silences: [], unsteady: true };
+    for (let j = i + 1; j < n && starts[j]! < starts[i]! + lead + stays && least > slack; watch -= frames[j++]!.samples) least = Math.min(least, ahead[j]! - added);
+    if (watch < 0) return { silences: [], unsteady: true };
     const endsTheTrack = i > 0 && read - starts[i]! < hole;
     const kept = endsTheTrack ? 0 : least > lead - Math.min(hole, lead / 2) ? lead : least >= hole ? least : 0;
     if (lead - kept >= hole) unsteady = true;
@@ -222,13 +227,15 @@ export function withSilences(pcm: Int16Array, silences: Silence[]): Int16Array {
  * earliest track in use, so the sound read alone says nothing of its place there. The picture's
  * start is the first frame a decoder shows, as in a burn: a clip cut out without re-encoding
  * keeps the packets back to the keyframe before the cut, stamped before it and never shown. The
- * read runs to the first frame of each, however far into the file the sound starts. Whatever
- * cannot be told is null; the picture's length needs ffprobe.
+ * read runs to the first frame of each, however far into the file the sound starts. Both first
+ * frames listed are an answer even when ffmpeg then ends in an error (a few damaged picture
+ * packets ahead of the first good frame do that). Whatever cannot be told is null; the
+ * picture's length needs ffprobe.
  */
 export async function pictureOf(video: string, tools: { ffmpeg?: string; ffprobe?: string } = {}): Promise<Picture> {
   const ffmpeg = tools.ffmpeg ?? 'ffmpeg';
   const starts = listed(ffmpeg, ['-nostdin', '-v', 'error', '-i', video, ...HEARD, '-frames:a', '1', '-f', 'framecrc', 'pipe:1',
-    '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=2:2', '-fps_mode', 'passthrough', '-enc_time_base', 'demux', '-f', 'framecrc', 'pipe:3'], true)
+    '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=2:2', '-fps_mode', 'passthrough', '-enc_time_base', 'demux', '-f', 'framecrc', 'pipe:3'], true, true)
     .then(([heard, shown]) => {
       const [sound, picture] = [heard.first(0), shown.first(0)];
       return sound === null || picture === null ? null : sound - picture;

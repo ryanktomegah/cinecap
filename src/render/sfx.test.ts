@@ -314,6 +314,12 @@ describe('the loudness of a voice over time, put in step with the picture', () =
     expect(out[300 + 120]).toBe(long[300]); // after the last of them: twelve seconds later
   });
 
+  it('puts a value to the nearest tenth of a second when a silence is not a whole number of them', () => {
+    // 0.79 s before the track: its first value belongs at 0.79 s, the eighth tenth, not the seventh.
+    const out = seriesInStep([-20, -21, -22], [{ before: 0, samples: 12640 }]);
+    expect(out).toEqual([...Array.from({ length: 8 }, () => SILENT), -20, -21, -22]);
+  });
+
   it('takes a silence of a few milliseconds for none', () => {
     expect(seriesInStep(series, [{ before: 0, samples: 480 }])).toEqual(series);
   });

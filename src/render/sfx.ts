@@ -356,6 +356,8 @@ const SILENT_LUFS = -120.7;
  * A loudness series, one value per tenth of a second of the track, with those silences in it:
  * each value where the picture's clock has it, silence in between. Done here and not in ffmpeg:
  * the level of the whole track must not move with the silences, and a long one costs nothing.
+ * (The series itself is ffmpeg's as it always was: where a track goes digitally silent after
+ * sound the meter prints no number, those tenths are missing, and what follows sits early.)
  */
 export function seriesInStep(series: number[], silences: Silence[]): number[] {
   if (silences.length === 0) return series;

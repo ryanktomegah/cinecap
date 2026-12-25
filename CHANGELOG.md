@@ -44,10 +44,11 @@
   This holds in MP4, MOV, Matroska, WebM, MPEG-TS and MPEG-PS.
   - Only silence is ever added, and only where the file says there is none: before a late
     start, and where the timestamps skip a tenth of a second or more and stay ahead. No sample
-    is dropped or stretched. Drifting or wobbling timestamps, and a stray one, change nothing
-    on their own.
+    is dropped or stretched. Drifting or wobbling timestamps add nothing on their own, and
+    neither does one stray timestamp.
   - A voice that is in step as it comes is mixed exactly as before. So is the voice under a
-    subtitle file or a transcript from elsewhere.
+    subtitle file or a transcript from elsewhere. A voice with a stray timestamp gets no
+    silence, but is cut to the clip by the count of its samples, not by its timestamps.
   - A damaged file whose timestamps ask for silence more than a second past the end of the
     picture does not get it, where the file says how long its picture runs.
   - A transcript cached by an earlier version is checked on its first use, in a few seconds.
@@ -55,7 +56,9 @@
   - A timeline saved by an earlier version keeps its old times, and its voice is mixed as
     before. Caption the video again to put it in step.
   - Not fixed: a video whose picture starts after its sound. A burn shows the picture from its
-    first frame, so the sound plays that much late (21 to 83 ms in 6 of 252 videos checked).
+    first frame, so the sound plays that much late: 21 to 83 ms in 6 of 252 videos checked,
+    and up to a second or two in a clip cut without re-encoding that keeps sound from before
+    its first shown frame.
 - A stretch of audio with nothing recorded in it is no longer given to whisper.
 - A transcript cache folder that cannot be written no longer fails a run.
 

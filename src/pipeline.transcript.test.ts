@@ -80,7 +80,8 @@ describe('getTranscript', () => {
 
 // A whole caption run on a two-second clip (a JPEG picture in Matroska), its transcript from a file.
 const listed = (what: string) => String(spawnSync('ffmpeg', ['-hide_banner', what]).stdout ?? '');
-const canCaption = /\smjpeg\s/.test(listed('-encoders')) && /\smatroska\s/.test(listed('-muxers'));
+const canCaption = /\smjpeg\s/.test(listed('-encoders')) && /\smatroska\s/.test(listed('-muxers'))
+  && spawnSync('ffprobe', ['-version']).status === 0; // the picture is probed
 describe.skipIf(!canCaption)('a caption run', () => {
   it('hands what the transcript\'s times count from on to the timeline, and claims nothing for a subtitle file', async () => {
     // The sound mix places the voice by the timeline's clock. Without it, a video whose sound

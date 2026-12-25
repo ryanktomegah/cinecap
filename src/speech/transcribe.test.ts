@@ -559,6 +559,8 @@ describe.skipIf(!hasMatroska)('the clock of a transcript', () => {
       // A new transcript has the track's 1.5 s, after the 40 ms where it starts late. Old words
       // are those 40 ms out at the most, and are kept.
       expect((await transcribe(join(dir, name), o)).meta).toMatchObject({ audioMs, cached: false });
+      // Its times are within 50 ms of an earlier version's: one entry, under the name that version reads.
+      expect(basename(entry(cache)), 'the entry an earlier version reads').not.toContain('.picture.');
       const before = whisperRuns();
       const old = age(cache);
       const again = await transcribe(unseen(join(dir, name)), o);
@@ -584,6 +586,8 @@ describe.skipIf(!hasMatroska)('the clock of a transcript', () => {
       expect(again.words, 'the old words are not served').toEqual([]);
       expect(again).toMatchObject({ clock: 'picture', meta: { cached: false, audioMs } });
       expect(whisperRuns(), 'whisper is asked again').toBe(before + 1);
+      // Its times are more than 50 ms from an earlier version's: kept under a name that version does not read.
+      expect(basename(entry(cache)), 'an entry of its own').toMatch(/\.picture\.json$/);
       expect(stored(cache)).toMatchObject({ transcript: { clock: 'picture', words: [] } });
     }, STUCK_MS);
 

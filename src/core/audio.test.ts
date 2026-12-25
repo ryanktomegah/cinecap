@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -200,21 +200,33 @@ describe('the rule that puts a track in step with the picture, at its edges', ()
   });
 
   it('stops following timestamps built to be watched to the end of the track at every frame', () => {
-    // Each frame an hour further ahead than the last, all of it taken back by the last frame:
-    // every skip is watched to the end, 60,000 times over. Measured 20 ms with the looks counted
-    // and 3.5 s without; a file of an hour would take minutes.
+    // A track 0.3 s late, each frame then an hour further ahead than the last, all of it taken
+    // back by the last frame: every skip is watched to the end, 60,000 times over. Followed all
+    // the way, that gives the late start and nothing else, after 3.5 s (a file of an hour would
+    // take minutes). Past seven hours of track watched the timestamps are not followed at all,
+    // the late start included: measured 20 ms.
     const n = 60000;
-    const climbing = frames(n, (i, t) => i === n - 1 ? t : t + i * 3600 * HZ);
+    const climbing = frames(n, (i, t) => 4800 + (i === n - 1 ? t : t + i * 3600 * HZ));
     const from = performance.now();
     expect(clockOf(climbing, HZ)).toEqual(unsteady());
     expect(performance.now() - from).toBeLessThan(1000);
+    // Sparse sound is not that: 1900 stretches of 20 ms with two seconds left out between them
+    // keep their holes (all but the last few, which have under a tenth of a second after them).
+    const sparse = clockOf(Array.from({ length: 1900 }, (_, i) => ({ at: i * (320 + 32000), samples: 320 })), HZ);
+    expect(sparse.silences.length).toBeGreaterThan(1890); // 1895
+    expect(sparse.silences[0]).toEqual({ before: 320, samples: 32000 });
+  });
+
+  it('counts a skip that settles a tenth of a second ahead, and not one that settles a sample less', () => {
+    expect(clockOf(frames(300, (i, t) => t + (i === 100 ? 24000 : i > 100 ? 1600 : 0)), HZ)).toEqual(unsteady([{ before: 32000, samples: 1600 }]));
+    expect(clockOf(frames(300, (i, t) => t + (i === 100 ? 24000 : i > 100 ? 1599 : 0)), HZ)).toEqual(unsteady());
   });
 
   it('reads the length Matroska tags a track with', () => {
     expect(clockTime('00:00:04.000000000')).toBe(4);
     expect(clockTime('01:10:00.500000000')).toBe(4200.5);
     expect(clockTime(' 00:01:02.25 ')).toBe(62.25);
-    for (const junk of [undefined, '', 'N/A', '4.0', '00:04']) expect(clockTime(junk), String(junk)).toBeNaN();
+    for (const junk of [undefined, '', 'N/A', '4.0', '00:04', '00:00:04.0 or so']) expect(clockTime(junk), String(junk)).toBeNaN();
   });
 });
 
@@ -527,6 +539,16 @@ describe.skipIf(!(has('encoders', 'mjpeg', 'pcm_s16le') && has('muxers', 'matros
     expect(await soundClock(twoTracks)).toEqual(steady());
   }, STUCK_MS);
 
+  it('places a picture that starts between two frames of its own rate to the millisecond', async () => {
+    // 51 ms after the sound, at 25 frames a second: counted in frames it came to 40 ms. (The
+    // picture is copied in at its offset: encoded there, it would be made on the frames' grid.)
+    ffmpeg(...PICTURE, '-c:v', 'mjpeg', at('picture.mkv'));
+    ffmpeg('-itsoffset', '0.051', '-i', at('picture.mkv'), ...sound(2), '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'pcm_s16le', at('picture-late.mkv'));
+    const after = (await pictureOf(at('picture-late.mkv'))).soundAfterS!;
+    expect(after).toBeGreaterThan(-0.053); // -0.051
+    expect(after).toBeLessThan(-0.049);
+  }, STUCK_MS);
+
   it.skipIf(!hasFfprobe)('takes the picture\'s length from the tag Matroska keeps it in, and the file\'s where there is none', async () => {
     // Two seconds of picture under four of sound. Matroska writes no length for a track, only a tag.
     const longSound = [...PICTURE, ...sound(4)];
@@ -700,4 +722,54 @@ describe.skipIf(!(has('encoders', 'mpeg4', 'aac') && has('muxers', 'mp4')))('a c
     expect(Math.abs((await pictureOf(at('cut.mp4'))).soundAfterS!)).toBeLessThan(0.1); // 0
     expect(await soundClock(at('cut.mp4'))).toEqual(steady());
   }, STUCK_MS);
+});
+
+// The two other containers the fix is said to hold in, each with the sound 0.3 s after the picture.
+describe.skipIf(!(has('encoders', 'libvpx', 'libopus') && has('muxers', 'webm')))('the sound of a WebM file against its picture', () => {
+  const at = folder();
+  it('says how long after the picture the sound starts', async () => {
+    ffmpeg(...PICTURE, '-itsoffset', '0.3', ...sound(1.7), '-c:v', 'libvpx', '-c:a', 'libopus', at('late.webm'));
+    const after = (await pictureOf(at('late.webm'))).soundAfterS!;
+    expect(after).toBeGreaterThan(0.26); // 0.301
+    expect(after).toBeLessThan(0.34);
+    expect((await soundClock(at('late.webm'))).silences).toEqual([{ before: 0, samples: Math.round(after * HEARD_HZ) }]);
+  }, STUCK_MS);
+});
+
+describe.skipIf(!(has('encoders', 'mpeg2video', 'mp2') && has('muxers', 'vob')))('the sound of an MPEG program stream against its picture', () => {
+  const at = folder();
+  it('says how long after the picture the sound starts, which the sound read alone does not', async () => {
+    ffmpeg(...PICTURE, '-itsoffset', '0.3', ...sound(1.7), '-c:v', 'mpeg2video', '-c:a', 'mp2', '-f', 'vob', at('late.mpg'));
+    expect(heard(at('late.mpg'))[0]!.at, 'read alone, the sound starts at zero').toBe(0);
+    const after = (await pictureOf(at('late.mpg'))).soundAfterS!;
+    expect(after).toBeGreaterThan(0.26); // 0.29
+    expect(after).toBeLessThan(0.34);
+    expect((await soundClock(at('late.mpg'))).silences).toEqual([{ before: 0, samples: Math.round(after * HEARD_HZ) }]);
+  }, STUCK_MS);
+});
+
+// A stand-in for ffmpeg (a shell script): what pictureOf makes of its listings and its exit.
+describe.skipIf(process.platform === 'win32')('where the sound starts against the picture, from what ffmpeg lists', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cinecap-listed-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const standIn = (name: string, body: string) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+    return join(dir, name);
+  };
+  const SOUND = "printf '#tb 0: 1/16000\\n0, 7659, 7659, 325, 650, 0x00000000\\n'";
+  const SHOWN = "printf '#tb 0: 1/90000\\n0, 90000, 90000, 3000, 6, 0x00000000\\n' >&3";
+
+  it('takes both first frames for an answer though ffmpeg then ends in an error', async () => {
+    // A few damaged picture packets ahead of the first good frame: ffmpeg lists both frames and
+    // exits 69. The sound is 0.479 s in and the first frame shown a second in.
+    const after = (await pictureOf('no-such-file', { ffmpeg: standIn('late-error', `${SOUND}\n${SHOWN}\nexit 69`), ffprobe: 'no-such-ffprobe' })).soundAfterS!;
+    expect(after).toBeCloseTo(7659 / 16000 - 1, 6);
+  });
+
+  it('cannot tell when either is missing', async () => {
+    expect((await pictureOf('no-such-file', { ffmpeg: standIn('no-picture', `${SOUND}\nexit 0`), ffprobe: 'no-such-ffprobe' })).soundAfterS).toBeNull();
+    expect((await pictureOf('no-such-file', { ffmpeg: standIn('no-sound', `${SHOWN}\nexit 0`), ffprobe: 'no-such-ffprobe' })).soundAfterS).toBeNull();
+    expect((await pictureOf('no-such-file', { ffmpeg: join(dir, 'no-such-ffmpeg'), ffprobe: 'no-such-ffprobe' })), 'no ffmpeg at all').toEqual({ soundAfterS: null, lengthS: null });
+  });
 });
