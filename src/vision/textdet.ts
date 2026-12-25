@@ -134,6 +134,9 @@ export function mergeLines(boxes: NormBox[]): NormBox[] {
         const y1 = Math.max(a.y + a.h, b.y + b.h);
         const wa = a.w * a.h;
         const wb = b.w * b.h;
+        // Staggered chart labels can chain together into one huge rectangle.
+        // Only combine neighbours when the result is mostly occupied by ink.
+        if (wa + wb < .64 * (x1 - x0) * (y1 - y0)) continue;
         cur[i] = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, score: (a.score * wa + b.score * wb) / (wa + wb) };
         cur.splice(j, 1);
         changed = true;
@@ -154,6 +157,8 @@ export interface TrackOptions {
   intervalMs: number;
   /** A block must be seen in at least this many samples. Default 2. */
   minSamples?: number;
+  /** Keep brief but confident overlays even between adjacent shots. */
+  singleScore?: number;
   /** Gaps up to this long are bridged inside one region. Default 1000 ms. */
   maxGapMs?: number;
   /**
@@ -179,7 +184,7 @@ export function trackTextRegions(samples: TextSample[], opts: TrackOptions): Tex
     for (const b of s.blocks) {
       const live = tracks.filter((t) => s.tMs - t.last.tMs <= maxGap + opts.intervalMs);
       // Same place: overlapping boxes (any intersection with the last box of the track).
-      const hit = live.find((t) => overlapsPadded(t.last, b, 0, 0));
+      const hit = live.find((t) => t.last.tMs < s.tMs && overlapsPadded(t.last, b, 0, 0));
       const tb = { ...b, tMs: s.tMs };
       if (hit) {
         hit.boxes.push(tb);
@@ -189,7 +194,8 @@ export function trackTextRegions(samples: TextSample[], opts: TrackOptions): Tex
   }
   const out: TextRegion[] = [];
   for (const t of tracks) {
-    if (t.boxes.length < minSamples) continue;
+    const brief = t.boxes.length === 1 && t.last.score >= (opts.singleScore ?? Infinity);
+    if (!brief && t.boxes.length < minSamples) continue;
     const cx = t.boxes.map((b) => b.x + b.w / 2);
     const cy = t.boxes.map((b) => b.y + b.h / 2);
     const drift = Math.max(Math.max(...cx) - Math.min(...cx), Math.max(...cy) - Math.min(...cy));
@@ -249,6 +255,10 @@ export class TextDetector {
 
   /** Text blocks (lines merged) in normalised coordinates. */
   async detect(rgb: Uint8Array, width: number, height: number): Promise<NormBox[]> {
+    return mergeLines(await this.lines(rgb, width, height));
+  }
+
+  async lines(rgb: Uint8Array, width: number, height: number): Promise<NormBox[]> {
     const { prob, W } = await this.probMap(rgb, width, height);
     const lines = dbBoxes(prob, W, width, height, this.opts).map((b) => ({
       x: b.x0 / width,
@@ -258,7 +268,7 @@ export class TextDetector {
       score: b.score,
     }));
     const minH = this.opts.minBlockHeight ?? 0.012;
-    return mergeLines(lines.filter((l) => l.h >= minH));
+    return lines.filter((l) => l.h >= minH);
   }
 
   async dispose(): Promise<void> {

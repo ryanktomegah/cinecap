@@ -11,11 +11,12 @@ import { ObjectDetector, obstaclesOf, trackObjects, type ObjectSample } from './
 import { gridSize, lumaThumb, poolMap, rescaleGrid, SaliencyModel, saliencyPerShot, thumbDiff, U2NET_INPUT, type SaliencySample } from './saliency.js';
 import { sampleFrames } from './frames.js';
 import { probeVideo } from './probe.js';
-import { TextDetector, trackTextRegions, type TextSample } from './textdet.js';
+import { graphicSample, panelEdges } from './graphics.js';
+import { mergeLines, TextDetector, trackTextRegions, type TextSample } from './textdet.js';
 import { FaceDetector } from './yunet.js';
 
 /** Bump when any algorithm or threshold changes so stale cache entries are ignored. */
-export const CACHE_VERSION = 8;
+export const CACHE_VERSION = 9;
 
 /** Reason string of the most recent uncached colour derivation (debug tooling only). */
 export let lastColorReason = '';
@@ -147,7 +148,8 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
   const detector = await FaceDetector.create({ scoreThreshold: keyOpts.faceScoreThreshold });
   const textDet = keyOpts.detectText ? await TextDetector.create() : null;
   const textStride = Math.max(1, Math.round(keyOpts.textEveryMs / faceEveryMs));
-  const textSamples: TextSample[] = [];
+  const textSamples: TextSample[] = [], edges: TextSample[] = [];
+  const graphics: NonNullable<SceneAnalysis['graphics']> = [];
   // Objects and saliency run beside the stream (their own ONNX sessions, one job at a time each),
   // so they overlap with decoding and face detection instead of adding to them.
   const objDet = keyOpts.detectObjects || keyOpts.detectSaliency ? await ObjectDetector.create() : null;
@@ -171,7 +173,11 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
     for await (const f of sampleFrames(video, { intervalMs: faceEveryMs, causal: true })) {
       faces.push({ tMs: f.tMs, faces: await detector.detect(f.data, f.width, f.height) });
       if (textDet && f.index % textStride === 0) {
-        textSamples.push({ tMs: f.tMs, blocks: await textDet.detect(f.data, f.width, f.height) });
+        const lines = await textDet.lines(f.data, f.width, f.height);
+        const sample = graphicSample(f, lines, textStride * faceEveryMs);
+        if (sample) graphics.push(sample);
+        edges.push({ tMs: f.tMs, blocks: panelEdges(f) });
+        textSamples.push({ tMs: f.tMs, blocks: mergeLines(lines) });
       }
       if (paletteIdx.has(f.index)) pixels.add(f.data, f.width, f.height);
       if (objDet && keyOpts.detectObjects && f.index % objStride === 0) {
@@ -214,7 +220,13 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
   const { baseColor, accentColor } = colors;
 
   const result: SceneAnalysis = { video, faces, cuts, palette, baseColor, accentColor };
-  if (textDet) result.textRegions = trackTextRegions(textSamples, { intervalMs: textStride * faceEveryMs });
+  if (graphics.length) result.graphics = graphics;
+  if (textDet) {
+    const intervalMs = textStride * faceEveryMs;
+    result.textRegions = trackTextRegions(textSamples, { intervalMs, singleScore: .95 });
+    const dividers = trackTextRegions(edges, { intervalMs, maxGapMs: 0 });
+    if (dividers.length) result.dividers = dividers;
+  }
   if (keyOpts.detectObjects) result.objects = trackObjects(objSamples.sort((a, b) => a.tMs - b.tMs), cuts, video.durationMs);
   if (salModel) result.saliency = saliencyPerShot(salSamples, cuts, video.durationMs);
   if (cacheFile) {

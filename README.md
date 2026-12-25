@@ -19,7 +19,7 @@ You get `talk.captioned.mp4`:
 - **One key word per caption.** One word carries the meaning and gets the look's treatment. English and French rules are built in, or an LLM can pick the word (`--llm`).
 - **A director, not a template.** Each caption gets a role from what is said: a number is shown big, a punchline gets the big moment, a question and an aside each get their own treatment, and ordinary lines stay plain so the big ones count.
 - **Text behind the speaker.** Cinecap moves, scales or stacks captions around the speaker. When letters reach a shoulder or the top of a head, the person stays in front. This applies to every look and to saved timelines.
-- **Keeps clear of faces, on-screen text and products.** Cinecap looks for clear space around detected faces, text and objects. If an animated phrase won't fit, it tries a simple fade. Review crowded shots and fast cuts for missed detections.
+- **Keeps clear of faces, on-screen text and products.** Cinecap looks for space around detected faces, names, logos and objects. On charts and screenshots it looks for a clear patch that lasts through the phrase and adjusts the lettering for light or dark backgrounds. [How placement works](docs/layout.md#automatic-placement-around-graphics).
 - **Editable in your editor.** `cinecap export` hands the captions to After Effects, Final Cut Pro, DaVinci Resolve or Premiere Pro as live text. A transparent overlay (`--overlay`), SRT and VTT are there too, and the edit itself is plain JSON you can change and re-render.
 
 ## Examples
@@ -220,7 +220,7 @@ cinecap caption talk.mp4 --visual-director --timeline directed.json -o directed.
 | `--sfx-palette <name>` | `tactile` (default): mostly key taps, typing and camera shutters, with a rise only at the opening. `cinematic`: the wider range, with rises, whooshes and impacts throughout. |
 | `--sfx-density <factor>` | How full the arrangement is, from 1 (sparse) to 3. Defaults to 2.6, or 1 with the `cinematic` palette. Enables effects. |
 | `--sfx-db <dB>` | Adjust the effects from −24 to +6 dB relative to the automatic mix. Enables sound effects. |
-| `--avoid` | what captions keep clear of besides faces: `text`, `objects`, `salient` (comma list), `all` or `none` |
+| `--avoid` | Defaults to `all`. Use a comma list of `text` (includes charts and split screens), `objects` and `salient`, or `none`. Face protection stays on. |
 | `--bg [hex]`, `--stroke [hex]`, `--no-shadow` | text box, outline, shadow |
 | `--uniform`, `--single-line`, `--uppercase`, `--scale` | layout controls |
 | `--min-words`, `--max-words` | caption length |

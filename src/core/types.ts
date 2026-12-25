@@ -158,7 +158,19 @@ export interface SaliencyMap {
   data: number[];
 }
 
+/** Bitset of cells matching a slide or card background on one OCR sample. */
+export interface GraphicSample {
+  fromMs: number;
+  toMs: number;
+  cols: number;
+  rows: number;
+  light: boolean;
+  free: string;
+}
+
 export interface SceneAnalysis {
+  graphics?: GraphicSample[];
+  dividers?: TextRegion[];
   video: VideoInfo;
   /** Burned-in text found in the footage. Optional (absent = not analysed). */
   textRegions?: TextRegion[];
@@ -437,6 +449,8 @@ export interface VisualDecision {
 
 export interface LaidOutGroup {
   visual?: VisualDecision;
+  /** A clear patch of a graphic. Keep the final fit inside this region. */
+  surface?: 'light' | 'dark';
   id: number;
   startMs: number;
   endMs: number;
@@ -477,8 +491,8 @@ export interface Timeline {
   clock?: 'picture';
   /** Person mattes for depth, when any word may go behind the speaker. Optional. */
   mattes?: MatteRef;
-  /** What placement kept clear of (diagnostics only; the renderer ignores it). Optional. */
-  obstacles?: { objects?: ObjectRegion[]; text?: TextRegion[] };
+  /** Timed exclusions for automatic layout and speaker fitting on replay. Optional. */
+  obstacles?: { objects?: ObjectRegion[]; text?: TextRegion[]; dividers?: TextRegion[] };
   groups: LaidOutGroup[];
 }
 

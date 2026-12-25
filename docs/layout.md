@@ -232,6 +232,32 @@ to them," · "but to you / it feels like / PLAY." · "Success or / death." · "T
 from the reel and is kept on purpose: "When did you know / you were good?" (reel: "When did
 you / know you were good?", which splits "you | know"; ours breaks at the clause).
 
+## Automatic placement around graphics
+
+Use the default automatic position and `--avoid all` for interviews, slides and screen shares.
+The `text` option also controls graphics analysis. A pinned position bypasses automatic
+placement. Old timelines retain their saved positions and detections. Run captioning on
+the source again to analyse graphics that an earlier job skipped.
+
+- Cinecap samples the picture alongside text detection, normally every 500 ms. It keeps
+  spaced chart labels separate, tracks strong panel boundaries and allows a high-confidence
+  nameplate to count even if it appears in just one sample.
+- On a flat slide or post, Cinecap marks cells that match the dominant background colour.
+  Bars, pictures and contrasting lines interrupt the free space. It intersects the clear
+  cells across the phrase, excludes detected faces, text, small products and panel seams,
+  and looks for a wide enough rectangle within the safe area.
+- A selected patch becomes the group's `region` with `surface` set to `light` or `dark`.
+  The director keeps the lettering inside that patch and adjusts contrast unless the
+  user has chosen colours. The final speaker fit checks timed exclusions again, including
+  when a timeline needs new mattes. If the animation needs too much room, the fit can
+  simplify its entrance, reposition the phrase or scale it down.
+- If no clear patch is found, ordinary placement still checks detected obstacles.
+  A phrase without a safe fit can remain subtitle-only. The placement log reports omissions.
+
+These checks depend on what the detector sees. Review very brief overlays, gradients,
+low-contrast plots and rapid transitions. A missed mark or an object outside the detector's
+classes may still be covered.
+
 ## Depth: words behind the speaker
 
 Cinecap exports every word behind the speaker. `foregroundTimeline` upgrades older layouts,

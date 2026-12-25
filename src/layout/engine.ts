@@ -1068,7 +1068,7 @@ function layoutGroupDetailed(input: GroupLayoutInput): { group: LaidOutGroup; tu
 }
 
 /** Conservative box around the actual glyphs, including entrance and exit motion. */
-function motionRect(word: LaidOutWord, ink: WordInk, style: StyleOptions) {
+export function motionRect(word: LaidOutWord, ink: WordInk | undefined, style: StyleOptions) {
   const rect = clearRect(word, ink);
   const scalePad = ['slam', 'pop', 'bounce', 'cinematic'].includes(style.animation) ? 0.07 : 0;
   // Cinematic tracking (CINE.trackingEm = 0.18 em per gap) is centred on the word: each side

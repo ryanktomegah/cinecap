@@ -1,4 +1,8 @@
-import type { Box, LaidOutGroup, MatteSource, Timeline } from '../core/types.js';
+import type { Box, LaidOutGroup, MatteSource, StyleOptions, Timeline } from '../core/types.js';
+import { activeObstacles } from '../vision/graphics.js';
+import { safeRect } from '../vision/regions.js';
+import { motionRect } from '../layout/engine.js';
+import { BLOCK_RISE_EM, groupStyle } from './animate.js';
 
 /** The person is the foreground for every exported caption, including old JSON
  * with per-group overrides. Keep the input reusable by other render jobs. */
@@ -16,19 +20,42 @@ export function foregroundSpans(groups: Timeline['groups']) {
   }));
 }
 
+/** Offsets from the original block's centre. Reserve the entrance and the
+ * whole background, even when the matte does not touch a single letter. */
+function footprint(g: LaidOutGroup, style: StyleOptions, cx: number, cy: number) {
+  let l = g.bbox.x, t = g.bbox.y, r = l + g.bbox.w, b = t + g.bbox.h;
+  let em = 0;
+  for (const w of g.words) {
+    const rect = motionRect(w, undefined, style);
+    l = Math.min(l, rect.l); t = Math.min(t, rect.t);
+    r = Math.max(r, rect.r); b = Math.max(b, rect.b);
+    em = Math.max(em, w.fontSizePx);
+  }
+  if (style.animation === 'fade' && style.lockup && style.lockup !== 'none' && style.lockupMotion === 'block') {
+    b += BLOCK_RISE_EM * Math.min(...g.words.map(w => w.fontSizePx));
+  }
+  const pad = style.textBg.enabled || style.animation === 'highlight';
+  const dx = pad ? .36 * em : 0, dy = pad ? .14 * em : 0;
+  return { l: l - cx - dx, t: t - cy - dy, r: r - cx + dx, b: b - cy + dy };
+}
+
 /** Fit one fixed transform over the shot. Moving text to find negative space is
  * preferable to uncovering it in front of the subject. Use a summed area table
  * of the union of sampled silhouettes. Final compositing uses the full matte. */
-export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: MatteSource,
-  faces: Box[] = [], tuck = true, wrap = true): LaidOutGroup {
+export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: MatteSource | undefined,
+  faces: Box[] = [], tuck = true, wrap = true, timeline?: Pick<Timeline, 'style' | 'obstacles'>): LaidOutGroup {
   if (!g.words.length || !g.bbox || !(g.endMs > g.startMs)) return g;
   const { width: W, height: H } = video;
   const { x, y, w, h } = g.bbox;
-  const mw = Math.min(256, masks.width), mh = Math.round(mw * masks.height / masks.width);
+  const style = timeline && groupStyle(timeline.style, g);
+  const avoid = style?.position === 'auto' ? activeObstacles(timeline?.obstacles, g) : [];
+  const protect = !!g.surface || avoid.length > 0;
+  if (!masks && !protect) return g;
+  const mw = masks ? Math.min(256, masks.width) : 0, mh = masks ? Math.round(mw * masks.height / masks.width) : 0;
   const pitch = mw + 1;
   const grid = new Int32Array(pitch * (mh + 1));
   const samples = Math.min(20, Math.max(2, Math.ceil((g.endMs - g.startMs) / 130)));
-  for (let i = 0; i < samples; i++) {
+  for (let i = 0; masks && i < samples; i++) {
     // Sample inside the shot. A nearest-neighbour frame at the exact exit
     // sometimes belongs to the following camera angle.
     const time = g.startMs + Math.floor((g.endMs - g.startMs) * (i + .5) / samples);
@@ -51,18 +78,33 @@ export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: 
     }
     pixels += sum;
   }
-  if (pixels === 0) return g;
+  if (pixels === 0 && !protect) return g;
   const main = g.words.reduce((a, b) => a.fontSizePx * a.width > b.fontSizePx * b.width ? a : b);
-  const target = tuck && main.text.length >= 3 && main.fontSizePx >= H * .065 ? .055 : 0;
+  const target = pixels > 0 && !g.surface && tuck && main.text.length >= 3 && main.fontSizePx >= H * .065 ? .055 : 0;
   const cx = x + w / 2, cy = y + h / 2;
-  let best = Infinity, bx = cx, by = cy, scale = 1;
+  const safe = safeRect(H > W, style?.safeArea);
+  const bounds = g.surface ? { l: g.region.x, t: g.region.y, r: g.region.x + g.region.w, b: g.region.y + g.region.h }
+    : protect ? safe : { l: .03, r: .97, t: .04, b: .94 };
+  const obstacles = [...faces, ...avoid];
+  const normal = protect && style ? footprint(g, style, cx, cy) : { l: -w / 2, t: -h / 2, r: w / 2, b: h / 2 };
+  const fade = protect && style && style.animation !== 'fade' && (!style.lockup || style.lockup === 'none')
+    ? footprint(g, { ...style, animation: 'fade' }, cx, cy) : undefined;
+  let best = Infinity, bx = cx, by = cy, scale = 1, useFade = false;
+  function fits(X: number, Y: number, s: number, rect: typeof normal) {
+    const l = (X + rect.l * s) / W, t = (Y + rect.t * s) / H;
+    const r = (X + rect.r * s) / W, b = (Y + rect.b * s) / H;
+    return l >= bounds.l && r <= bounds.r && t >= bounds.t && b <= bounds.b &&
+      !obstacles.some(o => l < o.x + o.w && r > o.x && t < o.y + o.h && b > o.y);
+  }
   function consider(X: number, Y: number, s: number) {
-    const left = X - w * s / 2, top = Y - h * s / 2;
-    const right = X + w * s / 2, bottom = Y + h * s / 2;
-    if (left < W * .03 || right > W * .97 || top < H * .04 || bottom > H * .94) return;
     const distance = Math.hypot((X - cx) / W, (Y - cy) / H);
     let score = distance + (1 - s) * .86;
     if (score >= best) return;
+    const quiet = !fits(X, Y, s, normal);
+    if (quiet) {
+      if (!fade || !fits(X, Y, s, fade)) return;
+      score += .07;
+    }
     let peak = 0, cut = 0;
     for (const a of g.words) {
       const ax = X + s * (a.x - cx), ay = Y + s * (a.y - cy);
@@ -79,14 +121,13 @@ export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: 
     }
     score += peak * 32 + Math.abs(cut - target) * (target ? 4.8 : 2);
     if (score >= best) return;
-    for (const f of faces) {
-      if (left < W * (f.x + f.w) && right > W * f.x && top < H * (f.y + f.h) && bottom > H * f.y) return;
-    }
+    useFade = quiet;
     best = score; bx = X; by = Y; scale = s;
   }
   consider(cx, cy, 1);
   for (const s of [1, .88, .75, .62, .53, .44]) {
     if (best < (1 - s) * .86) break;
+    if (protect) consider((bounds.l + bounds.r) * W / 2, (bounds.t + bounds.b) * H / 2, s);
     for (let j = -4; j <= 4; j++) for (let i = -18; i <= 18; i++)
       consider(cx + i * W / 120, cy + j * H / 22, s);
     if (best < .22) break;
@@ -105,9 +146,14 @@ export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: 
         return { ...a, x: cx - a.width / 2, y, line };
       });
       const stack = { ...g, words, bbox: { x: cx - width / 2, y: cy - height / 2, w: width, h: height } };
-      return fitForeground(stack, video, masks, faces, tuck, false);
+      const fitted = fitForeground(stack, video, masks, faces, tuck, false, timeline);
+      if (fitted.words.length) return fitted;
     }
   }
+  if (protect && !Number.isFinite(best)) {
+    return { ...g, words: [], bbox: { ...g.bbox, w: 0, h: 0 } };
+  }
+  if (useFade) g = { ...g, style: { ...g.style, animation: 'fade' } };
   if (bx === cx && by === cy && scale === 1) return g;
   const dx = bx - cx * scale, dy = by - cy * scale;
   return { ...g, bbox: { x: x * scale + dx, y: y * scale + dy, w: w * scale, h: h * scale },

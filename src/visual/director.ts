@@ -239,6 +239,21 @@ const DARK_INK = '#211D21';
 const rgbOf = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
 const luminance = ([r, g, b]: [number, number, number]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
+/** On a flat panel use the panel itself as the contrast reference, even for
+ * line looks without a backdrop pass. Preserve an explicitly chosen colour. */
+export function panelInk(g: LaidOutGroup, base: StyleOptions, overrides?: Partial<StyleOptions>): LaidOutGroup {
+  if (!g.surface || overrides?.colorOverride || (g.style?.textBg ?? base.textBg).enabled) return g;
+  const light = g.surface === 'light';
+  const style = light && !overrides?.shadow
+    ? { ...g.style, shadow: { ...base.shadow, enabled: false } } : g.style;
+  const words = g.words.map(w => {
+    if (w.decoration === 'box' || (w.tier === 'key' && overrides?.accentOverride) || !/^#[0-9a-f]{6}$/i.test(w.color)) return w;
+    const luma = luminance(rgbOf(w.color));
+    return (light ? luma > .4 : luma < .6) ? { ...w, color: light ? DARK_INK : '#FFFFFF' } : w;
+  });
+  return { ...g, style, words };
+}
+
 /**
  * Ink for a block look, decided from what is behind each caption.
  * - On a consistently light surface the white words go dark, as in adaptInk, and a coloured word

@@ -29,10 +29,12 @@ import {
   type FixReport,
 } from './speech/index.js';
 import { analyzeScene, AVOID_ALL, planCaptionPlacement, computeMattes, openMattes, type AvoidSet } from './vision/index.js';
+import { activeObstacles, clearRegion } from './vision/graphics.js';
+import { safeRect } from './vision/regions.js';
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 import { directEffects } from './render/fx-director.js';
 import { sampleBackdrop } from './render/backdrop.js';
-import { adaptInk, blockInk, composeVisual, roomyRegion, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
+import { adaptInk, blockInk, panelInk, composeVisual, roomyRegion, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
 import { selectDirection } from './visual/direction.js';
 import { scoreRhythm } from './visual/rhythm.js';
 import { readStory } from './visual/story.js';
@@ -344,13 +346,32 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     bodyFallback: portrait && job.style?.safeArea === undefined,
     avoid,
   });
+  const obstacles = {
+    ...(avoid.objects && scene.objects ? { objects: scene.objects } : {}),
+    ...(avoid.text && scene.dividers ? { dividers: scene.dividers } : {}),
+    ...(avoid.text && scene.textRegions ? { text: scene.textRegions } : {}),
+  };
+  // A clean panel within a diagram or card takes precedence over widening a
+  // region for a display look. It must stay clear for the entire visible slice.
+  const safe = safeRect(portrait, style.safeArea);
+  const bounds = { x: safe.l, y: safe.t, w: safe.r - safe.l, h: safe.b - safe.t };
+  const panels = placements.map(({ group, faces }) => {
+    if (!avoid.text || style.position !== 'auto' || !scene.graphics?.length) return;
+    const samples = scene.graphics.filter(s => s.fromMs < group.endMs && s.toMs > group.startMs);
+    if (!samples.length) return;
+    const region = clearRegion(bounds, [...faces, ...activeObstacles(obstacles, group)], samples);
+    if (!region) return;
+    const dx = Math.min(.016, region.w * .05), dy = Math.min(.016, region.h * .07);
+    return { region: { ...region, x: region.x + dx, y: region.y + dy, w: region.w - 2 * dx, h: region.h - 2 * dy },
+      light: samples[0]!.light };
+  });
   const visualGroups = placements.map((p) => p.group);
   const editorial = visual && !job.preset && style.position === 'auto';
   // Block looks and mixes take more room: the region reaches toward the speaker (big words may
   // pass behind), never closer to a face than a small gap.
   const roomy = (composed || !!mix) && style.position === 'auto';
-  const regions = placements.map((p) => editorial ? editorialRegion(p.region, scene)
-    : roomy ? roomyRegion(p.region, p.faces) : p.region);
+  const regions = placements.map((p, i) => panels[i]?.region ?? (editorial ? editorialRegion(p.region, scene)
+    : roomy ? roomyRegion(p.region, p.faces) : p.region));
   const choices = plan && placements.map((p, i) => composeVisual(plan[p.sourceIndex]!, regions[i]!, scene, !!job.preset, direction));
   const layoutOpts = {
     language: transcript.language,
@@ -361,7 +382,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     protectedFaces: placements.map(p => visual && style.position !== 'auto'
       ? scene.faces.filter(f => f.tMs >= p.group.startMs - 100 && f.tMs < p.group.endMs + 100).flatMap(f => f.faces)
       : p.faces),
-    bodyRegions: placements.map((p) => p.bodyRegion),
+    bodyRegions: placements.map((p, i) => panels[i] ? undefined : p.bodyRegion),
     adaptiveScale: style.position === 'auto' && job.style?.scale === undefined,
     selectiveDepth: true,
   };
@@ -373,7 +394,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     const biggest = (g: Timeline['groups'][number]) => g.words.reduce((m, w) => Math.max(m, w.fontSizePx), 0);
     let kept = 0;
     timeline.groups.forEach((g, i) => {
-      if (biggest(g) < biggest(narrow.groups[i]!) * 1.02) {
+      if (!panels[i] && biggest(g) < biggest(narrow.groups[i]!) * 1.02) {
         regions[i] = placements[i]!.region;
         kept++;
       }
@@ -392,7 +413,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
         if (body.decision.fit !== 'tight') return body;
       }
       if (readingSize(g) >= floor) return undefined;
-      const strip = placements[i]!.compactRegion;
+      const strip = panels[i] ? undefined : placements[i]!.compactRegion;
       const shallow = strip && strip.h * scene.video.height < 1.3 * floor;
       const keySize = current.style.editorial && current.style.font2 ? (shallow ? 1.16 : 1.4) : 1.12;
       return { decision: { ...current.decision, fit: 'simplified' as const }, style: mergePartial(current.style, {
@@ -404,7 +425,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     if (trials.some(Boolean)) {
       const groupStyles = trials.map((c, i) => c ? mergePartial(c.style, job.style) : layoutOpts.groupStyles[i]);
       const trialRegions = regions.map((r, i) =>
-        trials[i]?.decision.fit === 'simplified' ? placements[i]!.compactRegion ?? r : r);
+        !panels[i] && trials[i]?.decision.fit === 'simplified' ? placements[i]!.compactRegion ?? r : r);
       const trial = layoutGroups(visualGroups, trialRegions, scene, style, { ...layoutOpts, groupStyles });
       let changed = false;
       trials.forEach((c, i) => {
@@ -422,10 +443,6 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
       if (changed) timeline = layoutGroups(visualGroups, regions, scene, style, layoutOpts);
     }
   }
-  const obstacles = {
-    ...(avoid.objects && scene.objects ? { objects: scene.objects } : {}),
-    ...(avoid.text && scene.textRegions ? { text: scene.textRegions } : {}),
-  };
   const withObstacles = (t: Timeline): Timeline => (Object.keys(obstacles).length ? { ...t, obstacles } : t);
   timeline = withObstacles(timeline);
 
@@ -437,12 +454,15 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   if (depthSpans.length && (job.output || job.previewDir)) {
     log('depth', `protecting the speaker across ${depthSpans.length} captions`);
     const ref = await computeMattes(input, depthSpans, { onProgress: (p) => progress('depth', p) });
-    const source = openMattes(ref);
-    mattes = source;
-    timeline.groups = timeline.groups.map((g, i) =>
-      fitForeground(g, timeline.video, source, layoutOpts.protectedFaces[i], style.position === 'auto'));
+    mattes = openMattes(ref);
     timeline.mattes = ref;
   }
+
+  timeline.groups = timeline.groups.map((g, i) => {
+    const panel = panels[i];
+    if (panel) g = { ...g, surface: panel.light ? 'light' : 'dark', region: panel.region };
+    return fitForeground(g, timeline.video, mattes, layoutOpts.protectedFaces[i], style.position === 'auto', true, timeline);
+  });
 
   if (direction) timeline.direction = direction;
   if (choices) {
@@ -464,6 +484,10 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
     const changed = timeline.groups.filter((g, i) => g !== before[i]).length;
     if (changed) log('ink', `${changed} captions adapted to a bright background`);
   }
+  if (panels.some(Boolean)) {
+    timeline.groups = timeline.groups.map(g => panelInk(g, style, job.style));
+    log('placement', `${panels.filter(Boolean).length} captions use open space on graphics`);
+  }
   // The effect director picks which key words get which effect, now that the layout is final.
   // Key-word effects assume a word on a line of text; a composed block has its own emphasis.
   if (timeline.style.fxAuto && (!timeline.style.lockup || timeline.style.lockup === 'none')) {
@@ -474,7 +498,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   const bodyCount = timeline.groups.filter((g) => g.placement === 'body').length;
   if (bodyCount) log('placement', `${bodyCount} portrait slices use the lower chest band (18% bottom margin retained)`);
   const omitted = timeline.groups.filter((g) => !g.words.length).length;
-  if (omitted) log('placement', `${omitted} visual slices have no face-clear space; their words are kept in the subtitles`);
+  if (omitted) log('placement', `${omitted} visual slices have no clear space; their words are kept in the subtitles`);
 
   // The sound mix places the voice by what the words' times are counted from.
   if (transcript.clock) timeline.clock = transcript.clock;

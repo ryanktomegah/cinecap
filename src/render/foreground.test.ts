@@ -39,3 +39,44 @@ describe('speaker protection', () => {
     expect(() => fitForeground(g, video, { ...masks, at: () => null })).toThrow(/Missing speaker matte/);
   });
 });
+
+describe('graphic clearance at final fit', () => {
+  const blank: MatteSource = { width: 96, height: 54, at: () => new Uint8Array(96 * 54), close() {} };
+
+  it('moves a caption away from a late nameplate with or without a speaker matte', () => {
+    const t = sample(), g = t.groups[0]!;
+    const y = (g.bbox.y + g.bbox.h / 2) / video.height;
+    t.obstacles = { text: [{ x: 0, y: y - .04, w: 1, h: .08, score: .99, fromMs: 900, toMs: 1500 }] };
+    const original = structuredClone(g);
+    for (const masks of [undefined, blank]) {
+      const fit = fitForeground(g, video, masks, [], true, true, t);
+      expect(fit.bbox.y + fit.bbox.h <= (y - .04) * video.height || fit.bbox.y >= (y + .04) * video.height).toBe(true);
+      expect(fit.words.map(w => [w.text, w.startMs])).toEqual(g.words.map(w => [w.text, w.startMs]));
+    }
+    expect(g).toEqual(original);
+    t.style.position = 'top';
+    expect(fitForeground(g, video, blank, [], false, true, t)).toBe(g);
+  });
+
+  it('keeps the final fit inside the chosen panel during a speaker tuck', () => {
+    const t = foregroundTimeline(sample()), g = t.groups[0]!;
+    g.surface = 'light';
+    g.region = { x: .05, y: .1, w: .45, h: .6, align: 'center', vAlign: 'middle' };
+    const alpha = new Uint8Array(96 * 54);
+    for (let y = 0; y < 54; y++) alpha.fill(255, y * 96 + 38, (y + 1) * 96);
+    const fit = fitForeground(g, video, { ...blank, at: () => alpha }, [], true, true, t);
+    expect(fit.words).toHaveLength(3);
+    expect(fit.words.every(w => w.depth === 'behind')).toBe(true);
+    expect(fit.bbox.x).toBeGreaterThanOrEqual(video.width * .05);
+    expect(fit.bbox.x + fit.bbox.w).toBeLessThanOrEqual(video.width * .5);
+    expect(fit.bbox.y + fit.bbox.h).toBeLessThanOrEqual(video.height * .7);
+  });
+
+  it('does not return an overlapping original when every candidate is blocked', () => {
+    const t = sample(), g = t.groups[0]!;
+    t.obstacles = { text: [{ x: 0, y: 0, w: 1, h: 1, score: 1, fromMs: 0, toMs: 1200 }] };
+    const fit = fitForeground(g, video, blank, [], true, true, t);
+    expect(fit.words).toEqual([]);
+    expect(g.words).toHaveLength(3);
+  });
+});

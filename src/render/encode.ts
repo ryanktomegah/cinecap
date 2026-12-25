@@ -516,7 +516,7 @@ export async function renderVideo(timeline: Timeline, opts: EncodeOptions): Prom
   try {
     if (fit && mattes) {
       const source = mattes;
-      timeline.groups = timeline.groups.map(g => fitForeground(g, timeline.video, source, [], false));
+      timeline.groups = timeline.groups.map(g => fitForeground(g, timeline.video, source, [], false, true, timeline));
     }
     await renderFrames(timeline, opts, mattes, ownMattes ? timeline.mattes! : null, t0);
   } finally {

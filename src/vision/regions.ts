@@ -643,8 +643,14 @@ export function planCaptionPlacement(
         animationStartMs: group.animationStartMs ?? group.startMs,
         animationEndMs: group.animationEndMs ?? group.endMs,
       } : group;
-      const samples = scene.faces.filter((sample) => sample.tMs >= Math.max(seg.startMs, startMs - 100) &&
-        sample.tMs < Math.min(seg.endMs, endMs + 100));
+      // A movement split can lag the image by one detector sample. Include
+      // neighbours across that split, but never borrow faces across a hard cut.
+      let from = startMs - 100, to = endMs + 100;
+      for (const cut of scene.cuts) {
+        if (cut <= startMs) from = Math.max(from, cut);
+        if (cut >= endMs) to = Math.min(to, cut);
+      }
+      const samples = scene.faces.filter(sample => sample.tMs >= from && sample.tMs < to);
       // A slice shorter than the sampling interval still uses the faces of its own shot.
       const faces = samples.length ? samples.flatMap((sample) => sample.faces) : [
         ...(seg.speakerExtent ? [seg.speakerExtent] : []), ...seg.others,

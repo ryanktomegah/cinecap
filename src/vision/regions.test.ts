@@ -325,6 +325,17 @@ describe('safe area (StyleOptions.safeArea → AutoOptions.safeArea)', () => {
 
 
 describe('caption placement across a cut', () => {
+  it('guards the preceding slice against faces at a motion split, but respects a hard cut', () => {
+    const left = face(.1, .15, .23, .3), right = face(.65, .2, .23, .3);
+    const sc = scene(LANDSCAPE, 4000, t => t < 2000 ? [left] : [right]);
+    const cues = groups(4000, 4000);
+    const motion = planCaptionPlacement(cues, sc, 'auto');
+    expect(motion).toHaveLength(2);
+    expect(motion[0]!.faces).toContain(right);
+    const hard = planCaptionPlacement(cues, { ...sc, cuts: [2000] }, 'auto');
+    expect(hard[0]!.faces).not.toContain(right);
+  });
+
   it('re-lays a single cue on both sides of a rapid cut, avoiding the new face', () => {
     const left = face(0.15, 0.2, 0.2, 0.4);
     const right = face(0.65, 0.2, 0.2, 0.4);

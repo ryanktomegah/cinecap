@@ -176,12 +176,12 @@ interface PxRect {
 }
 
 /** The space a word takes, decorations included (what must clear the face). */
-export function clearRect(w: LaidOutWord, ink: WordInk): PxRect {
+export function clearRect(w: LaidOutWord, ink?: WordInk): PxRect {
   const f = w.fontSizePx;
   let l = w.x;
   let r = w.x + w.width;
-  let t = w.y - Math.max(w.ascent, ink.asc);
-  let b = w.y + Math.max(w.descent, ink.desc);
+  let t = w.y - Math.max(w.ascent, ink?.asc ?? 0);
+  let b = w.y + Math.max(w.descent, ink?.desc ?? 0);
   if (w.decoration === 'underline') {
     b = Math.max(b, w.y + underlineTop(w.descent, f) + DECORATION.underlineDepth * f);
   } else if (w.decoration === 'box') {
