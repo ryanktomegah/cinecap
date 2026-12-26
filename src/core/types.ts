@@ -414,6 +414,8 @@ export interface LaidOutWord {
   fontStyle: 'normal' | 'italic';
   fontSizePx: number;
   color: string;
+  /** Contact colour for type over mixed light and dark detail. */
+  inkEdge?: string;
   /** Line index inside the group (0 = top line). */
   line: number;
   /** Base tracking in px (already included in width). Optional. */

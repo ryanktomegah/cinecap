@@ -824,6 +824,13 @@ function drawWord(
     drawText('stroke');
     none();
     drawText('fill');
+  } else if (w.inkEdge) {
+    // A close, soft contact shadow follows each glyph without changing the layout.
+    c.shadowColor = withAlpha(w.inkEdge, .96 * shadowK);
+    c.shadowBlur = Math.max(1, .046 * em * devScale);
+    c.shadowOffsetX = c.shadowOffsetY = 0;
+    drawText('fill');
+    drawText('fill');
   } else if (shadow) {
     soft();
     drawText('fill');

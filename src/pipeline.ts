@@ -34,6 +34,7 @@ import { activeObstacles, clearRegion } from './vision/graphics.js';
 import { safeRect } from './vision/regions.js';
 import { DEFAULT_PRESET, PRESETS, type Preset } from './presets.js';
 import { directEffects } from './render/fx-director.js';
+import { wordInk } from './render/ink.js';
 import { sampleBackdrop } from './render/backdrop.js';
 import { adaptInk, blockInk, panelInk, composeVisual, roomyRegion, editorialRegion, interviewLight, planVisual, readingSize } from './visual/director.js';
 import { selectDirection } from './visual/direction.js';
@@ -479,28 +480,31 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   });
 
   if (direction) timeline.direction = direction;
-  if (choices) {
-    timeline.groups.forEach((g, i) => { g.visual = choices[i]!.decision; });
-    if (!job.preset && !job.style?.stroke && !job.style?.shadow && !style.textBg.enabled &&
-        !style.colorOverride && !job.style?.accentOverride) {
-      const backdrop = await sampleBackdrop('ffmpeg', input, timeline, { spoken: true, fps: 4 });
+  if (choices) timeline.groups.forEach((g, i) => { g.visual = choices[i]!.decision; });
+
+  // Sample only once after all placement and reflow. Built-in palettes are
+  // starting points. Explicit colour and backdrop choices take precedence.
+  const autoInk = !job.style?.colorOverride && !job.style?.textBg?.enabled;
+  const backdrop = autoInk ? await sampleBackdrop('ffmpeg', input, timeline, { ink: true, fps: 6 }) : undefined;
+  if (backdrop && !job.style?.stroke && !job.style?.shadow) {
+    if (choices && !job.preset && !style.colorOverride && !job.style?.accentOverride) {
       const side = editorial && interviewLight(timeline, backdrop);
       if (side) timeline.sideLight = side;
       else timeline.groups = timeline.groups.map(g => adaptInk(g, backdrop));
     }
-  }
-  // Block looks set white and accent type without an outline: check what is behind each caption.
-  if ((composed || mix) && !job.style?.stroke && !job.style?.shadow && !job.style?.colorOverride) {
-    const backdrop = await sampleBackdrop('ffmpeg', input, timeline, { spoken: true, fps: 4 });
-    const before = timeline.groups;
-    // in a mix, only the captions of block looks (their blocks and their rests)
-    timeline.groups = before.map((g) => (composed || g.style?.lockup ? blockInk(g, backdrop) : g));
-    const changed = timeline.groups.filter((g, i) => g !== before[i]).length;
-    if (changed) log('ink', `${changed} captions adapted to a bright background`);
+    if ((composed || mix) && !job.style?.accentOverride) {
+      timeline.groups = timeline.groups.map(g => composed || g.style?.lockup ? blockInk(g, backdrop) : g);
+    }
   }
   if (panels.some(Boolean)) {
     timeline.groups = timeline.groups.map(g => panelInk(g, style, job.style));
     log('placement', `${panels.filter(Boolean).length} captions use open space on graphics`);
+  }
+  if (backdrop && !timeline.sideLight) {
+    const before = timeline.groups;
+    timeline.groups = before.map(g => wordInk(g, backdrop, style, job.style));
+    const changed = timeline.groups.filter((g, i) => g !== before[i]).length;
+    if (changed) log('ink', `${changed} captions adjusted for local word contrast`);
   }
   // The effect director picks which key words get which effect, now that the layout is final.
   // Key-word effects assume a word on a line of text; a composed block has its own emphasis.

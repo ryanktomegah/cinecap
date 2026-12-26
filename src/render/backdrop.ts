@@ -2,7 +2,7 @@
  * Background under each word while it waits dim (input to planGhostContrast, contrast.ts): one
  * low-resolution ffmpeg pass. Node only (the preview page gets the finished plan).
  */
-import { wordAppearMs } from './animate.js';
+import { groupStyle, showsWholeGroup, wordAppearMs } from './animate.js';
 import { spawn } from 'node:child_process';
 import { readPicture } from '../core/picture.js';
 import type { Timeline } from '../core/types.js';
@@ -18,6 +18,8 @@ export interface SampleBackdropOptions {
   fps?: number;
   /** Inspect the spoken part of each word for the visual director. */
   spoken?: boolean;
+  /** Check the full visible word, including holds after speech and shot splits. */
+  ink?: boolean;
   /** Matrix to read the source with ('auto' = what it is tagged; renderVideo passes its own). */
   inMatrix?: string;
   fromMs?: number;
@@ -49,25 +51,30 @@ export async function sampleBackdrop(
     box: { x0: number; y0: number; x1: number; y1: number };
     lum: number[];
   }
+  const stepMs = 1000 / fps;
   const jobs: Job[] = [];
   for (const g of timeline.groups) {
+    const whole = opts.ink && showsWholeGroup(groupStyle(timeline.style, g));
     for (const w of g.words) {
-      const start = Math.max(g.startMs, wordAppearMs(w, g));
-      const win: [number, number] | null = opts.spoken
+      const start = whole ? g.startMs : Math.max(g.startMs, wordAppearMs(w, g));
+      const win: [number, number] | null = opts.ink
+        ? [Math.min(start, Math.max(g.startMs, g.endMs - stepMs)), g.endMs] : opts.spoken
         ? [start, Math.min(g.endMs, start + 750)] : dimWindow(g, w);
       if (win && win[1] <= win[0]) continue;
       if (!win || win[1] <= from || win[0] >= until) continue;
-      jobs.push({ key: ghostKey(g, w), from: Math.max(from, win[0]), to: Math.min(until, win[1]), box: wordBox(w), lum: [] });
+      jobs.push({ key: ghostKey(g, w), from: Math.max(from, win[0]), to: Math.min(until, win[1]), box: opts.ink
+        ? { x0: w.x, y0: w.y - w.ascent, x1: w.x + w.width, y1: w.y + w.descent }
+        : wordBox(w), lum: [] });
     }
   }
   const out: Backdrop = {};
   if (jobs.length === 0) return out;
   const lo = Math.min(...jobs.map((j) => j.from));
   const hi = Math.max(...jobs.map((j) => j.to));
-  const scale = opts.spoken ? Math.min(0.5, 480 / Math.max(W, H)) : 0.5;
+  const scale = opts.spoken || opts.ink ? Math.min(0.5, 480 / Math.max(W, H)) : 0.5;
   const sw = Math.max(16, Math.round(W * scale / 2) * 2);
   const sh = Math.max(16, Math.round(H * scale / 2) * 2);
-  const step = 1000 / fps;
+  const step = stepMs;
   // Sample k is at lo + k·step. A window shorter than a step still gets its nearest sample.
   const nearest = (t: number) => Math.max(0, Math.round((t - lo) / step));
   const use = new Map<number, Job[]>();
@@ -111,7 +118,7 @@ export async function sampleBackdrop(
           const x1 = Math.min(sw, Math.ceil(j.box.x1 * sx));
           const y0 = Math.max(0, Math.floor(j.box.y0 * sy));
           const y1 = Math.min(sh, Math.ceil(j.box.y1 * sy));
-          const stride = opts.spoken ? Math.max(1, Math.ceil(Math.sqrt((x1 - x0) * (y1 - y0) / 200))) : 1;
+          const stride = opts.spoken || opts.ink ? Math.max(1, Math.ceil(Math.sqrt((x1 - x0) * (y1 - y0) / 200))) : 1;
           for (let y = y0; y < y1; y += stride) {
             for (let x = x0; x < x1; x += stride) {
               const i = (y * sw + x) * 3;
@@ -135,7 +142,12 @@ export async function sampleBackdrop(
   for (const j of jobs) {
     if (j.lum.length === 0) continue;
     j.lum.sort((a, b) => a - b);
-    out[j.key] = { ring: j.lum[Math.floor(0.97 * (j.lum.length - 1))]!, fill: j.lum[Math.floor(0.5 * (j.lum.length - 1))]! };
+    const last = j.lum.length - 1;
+    out[j.key] = {
+      ring: j.lum[Math.floor(.97 * last)]!,
+      fill: j.lum[Math.floor(.5 * last)]!,
+      ...(opts.ink ? { low: j.lum[Math.floor(.1 * last)]!, high: j.lum[Math.ceil(.9 * last)]! } : {}),
+    };
   }
   return out;
 }

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { LaidOutGroup, LaidOutWord, Timeline } from '../core/types.js';
 import { buildTimeline, LANDSCAPE } from '../../test/render/fixtures.js';
 import { wordAppearMs } from './animate.js';
+import { readableInk, wordInk } from './ink.js';
 import { sampleBackdrop } from './backdrop.js';
 import {
   GHOST_MAX_OPACITY,
@@ -230,8 +231,49 @@ describe.skipIf(!hasFfmpeg)('sampleBackdrop', () => {
       const bd = await sampleBackdrop('ffmpeg', src, tl, { inMatrix: 'bt709' });
       expect(bd[ghostKey(g, a!)]!.ring).toBeGreaterThan(0.9);
       expect(bd[ghostKey(g, b!)]!.ring).toBeLessThan(0.01);
+      const ink = await sampleBackdrop('ffmpeg', src, tl, { ink: true, fps: 6 });
+      expect(ink[ghostKey(g, a!)]!.low).toBeGreaterThan(.9);
+      expect(ink[ghostKey(g, b!)]!.high).toBeLessThan(.01);
+      expect(Object.keys(ink)).toHaveLength(g.words.length);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60000);
+});
+
+describe('automatic word colour', () => {
+  const wall = { low: .262, high: .639, fill: .512, ring: .662 };
+  const dark = { low: .01, high: .05, fill: .03, ring: .07 };
+
+  it('darkens the gold on a bright wall while preserving the word on the dark half of the same line', () => {
+    const tl = ghostTimeline(), group = tl.groups[0]!;
+    const [left, right] = group.words;
+    right!.tier = 'key';
+    right!.color = '#FDC67B';
+    const samples = { [ghostKey(group, left!)]: dark, [ghostKey(group, right!)]: wall };
+    const out = wordInk(group, samples, tl.style);
+    expect(out.words[0]).toBe(left);
+    const ink = out.words[1]!;
+    const [r, g, b] = [1,3,5].map(i => parseInt(ink.color.slice(i,i+2),16));
+    expect(r!).toBeGreaterThan(g!);
+    expect(g!).toBeGreaterThan(b!);
+    const y = .2126 * lin(r! / 255) + .7152 * lin(g! / 255) + .0722 * lin(b! / 255);
+    expect((wall.fill + .05) / (y + .05)).toBeGreaterThanOrEqual(4.5);
+    expect(out.words[1]).toEqual({ ...right, color: ink.color });
+    expect(wordInk(group, samples, tl.style, { accentOverride: '#FDC67B' })).toBe(group);
+    expect(wordInk(group, samples, tl.style, { colorOverride: '#FFFFFF' })).toBe(group);
+  });
+
+  it('lifts dark ink, preserves a passing accent and separates mixed backgrounds', () => {
+    expect(readableInk('#121212', dark).color).not.toBe('#121212');
+    expect(readableInk('#FDC67B', dark)).toEqual({ color: '#FDC67B' });
+    expect(readableInk('#FFFFFF', { ...dark, high: .9 }).inkEdge).toBeDefined();
+  });
+
+  it('respects boxed words and missing samples', () => {
+    const tl = ghostTimeline(), group = tl.groups[0]!;
+    const first = group.words[0]!;
+    first.decoration = 'box';
+    expect(wordInk(group, { [ghostKey(group, first)]: wall }, tl.style)).toBe(group);
+  });
 });

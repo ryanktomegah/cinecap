@@ -31,6 +31,9 @@ export const GHOST_MAX_OPACITY = 0.5;
 
 /** Background under one word while it waits dim: relative luminance (0..1) p95 and median. */
 export interface BackdropWord {
+  /** Local spread across the word and its lifetime, available on the ink pass. */
+  low?: number;
+  high?: number;
   ring: number;
   fill: number;
 }
