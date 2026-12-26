@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { leadKey } from '../core/picture.js';
 import type { FaceSample, SceneAnalysis, Swatch } from '../core/types.js';
 import { clustersToSwatches, deriveCaptionColors, hexToOklab, kmeansOklab, PixelSampler, statsFromClusters, type Cluster } from './color.js';
 import { detectCuts } from './cuts.js';
@@ -129,7 +130,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
 
   let cacheFile: string | null = null;
   if (!opts.noCache) {
-    cacheFile = join(cacheDir, `${await cacheKey(path, keyOpts)}.json`);
+    cacheFile = join(cacheDir, `${await cacheKey(path, { ...keyOpts, ...await leadKey(path) })}.json`);
     try {
       const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as SceneAnalysis;
       cached.video.path = path;
@@ -142,7 +143,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
 
   const video = await probeVideo(path);
   progress(0);
-  const cutsP = detectCuts(path, video.durationMs, { threshold: keyOpts.sceneThreshold });
+  const cutsP = detectCuts(path, video.durationMs, { threshold: keyOpts.sceneThreshold, fps: video.fps });
   cutsP.catch(() => {}); // awaited below; avoid an unhandled rejection while frames stream
 
   const detector = await FaceDetector.create({ scoreThreshold: keyOpts.faceScoreThreshold });

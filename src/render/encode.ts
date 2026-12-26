@@ -24,6 +24,7 @@ import { frameDrawer, matteFingerprint } from './frames.js';
 import { sampleBackdrop } from './backdrop.js';
 import { planGhostContrast, wantsGhost, type GhostPlan } from './contrast.js';
 import { hasFx, barSpan, glitchFrame } from './fx.js';
+import { heldPicture, leadKey, pictureLead } from '../core/picture.js';
 import { prepareSound, sfxMix } from './sfx.js';
 import { groupStyle } from './animate.js';
 
@@ -355,6 +356,8 @@ export function ffmpegArgs(
     proresHw?: boolean;
     /** Burn: frames carry an invert mask under the caption rectangle (double height). */
     invert?: boolean;
+    /** Burn: seconds the picture's first frame is held before its time comes (core/picture.ts). */
+    leadS?: number;
     /** Burn: key-word sounds to mix under the voice (sfxMix, firstInput 2). */
     sfx?: { inputs: string[]; graph: string };
   },
@@ -412,7 +415,7 @@ export function ffmpegArgs(
     : `[1:v]${STRAIGHT}[cap];`;
   const baseOut = inv ? '[base0];' : '[base];';
   const graph =
-    `[0:v]scale=in_color_matrix=${o.inMatrix ?? 'auto'}:in_range=auto:out_color_matrix=${m}:out_range=tv,format=yuv420p,setpts=PTS-STARTPTS` +
+    `[0:v]scale=in_color_matrix=${o.inMatrix ?? 'auto'}:in_range=auto:out_color_matrix=${m}:out_range=tv,format=yuv420p,${heldPicture(o.leadS ?? 0, timeline.video.fps)}` +
     (full ? `,${toRgb}${baseOut}` : `,split[full][src];[src]crop=${box.w}:${box.h}:${box.x}:${box.y},${toRgb}${baseOut}`) +
     capIn +
     `[base][cap]overlay=0:0:format=gbrp:eof_action=pass:shortest=0,${toYuv}` +
@@ -505,7 +508,9 @@ export async function renderVideo(timeline: Timeline, opts: EncodeOptions): Prom
   if (!mattes && wantsDepth(timeline)) {
     const spans = foregroundSpans(timeline.groups);
     const ref = timeline.mattes;
-    if (!ref || spans.some(s => !ref.spans.some(r => r.fromMs <= s.fromMs && r.toMs >= Math.min(s.toMs, timeline.video.durationMs)))) {
+    // Mattes saved before a late picture was held in its place are timed from its first frame.
+    const { picture } = await leadKey(timeline.video.path);
+    if (!ref || ref.leadMs !== picture || spans.some(s => !ref.spans.some(r => r.fromMs <= s.fromMs && r.toMs >= Math.min(s.toMs, timeline.video.durationMs)))) {
       const { computeMattes } = await import('../vision/index.js');
       timeline.mattes = await computeMattes(timeline.video.path, spans);
       fit = true;
@@ -589,7 +594,9 @@ async function renderFrames(
   const sfx = opts.mode === 'burn' && mixing
     ? sfxMix(cues, files, { ...mixOptions, firstInput: 2, voice: hasSource ? '0:a:0' : null })
     : null;
+  const leadS = opts.mode === 'burn' && hasSource ? await pictureLead(timeline.video.path, fps, fromMs / 1000, { ffmpeg, ffprobe }) : 0;
   const args = ffmpegArgs(timeline, {
+    ...(leadS ? { leadS } : {}),
     box,
     invert,
     ...(sfx ? { sfx } : {}),

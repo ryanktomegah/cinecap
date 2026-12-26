@@ -1,11 +1,14 @@
 // OWNER: Vision team. Scene cuts via ffmpeg's scene score on a low-res decode.
 import { spawn } from 'node:child_process';
+import { heldPicture, pictureLead } from '../core/picture.js';
 
 export interface CutOptions {
   /** ffmpeg scene score threshold (0..1). Default 0.3. */
   threshold?: number;
   /** Cuts closer than this to the previous kept cut (or to the start/end) are dropped. Default 100. */
   minShotMs?: number;
+  /** Frame rate of the video, for a picture that starts after its sound. Default 30. */
+  fps?: number;
 }
 
 /** Extract pts_time values (seconds → ms) from ffmpeg showinfo stderr. */
@@ -39,13 +42,14 @@ export function filterCuts(times: number[], durationMs: number, minShotMs: numbe
 
 export async function detectCuts(path: string, durationMs: number, opts: CutOptions = {}): Promise<number[]> {
   const threshold = opts.threshold ?? 0.3;
+  const leadS = await pictureLead(path, opts.fps || 30);
   const proc = spawn(
     'ffmpeg',
     [
       '-hide_banner', '-nostdin', '-nostats', '-v', 'info',
       '-i', path,
       '-an', '-sn', '-dn',
-      '-vf', `scale=160:-2,select='gt(scene\\,${threshold})',showinfo`,
+      '-vf', `${leadS ? heldPicture(leadS, opts.fps || 30) + ',' : ''}scale=160:-2,select='gt(scene\\,${threshold})',showinfo`,
       '-f', 'null', '-',
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] },

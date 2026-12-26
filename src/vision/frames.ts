@@ -1,6 +1,7 @@
 // OWNER: Vision team. Streamed frame sampling: ffmpeg → rgb24 pipe, one frame in memory at a time.
 import { execFile, spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
+import { heldPicture, pictureLead, readPicture } from '../core/picture.js';
 import type { VideoInfo } from '../core/types.js';
 
 export interface RgbFrame {
@@ -36,13 +37,15 @@ export interface SampleOptions {
 export async function* sampleFrames(video: VideoInfo, opts: SampleOptions): AsyncGenerator<RgbFrame> {
   const { width, height } = sampleSize(video.width, video.height, opts.maxSide ?? 640);
   const frameBytes = width * height * 3;
+  const rate = video.fps || 30;
+  const leadS = await pictureLead(video.path, rate);
   const proc = spawn(
     'ffmpeg',
     [
       '-hide_banner', '-nostdin', '-v', 'error',
       '-i', video.path,
       '-an', '-sn', '-dn',
-      '-vf', `fps=1000/${Math.round(opts.intervalMs)}${opts.causal ? ":round=up" : ""},scale=${width}:${height}:flags=area`,
+      '-vf', `${leadS ? heldPicture(leadS, rate) + ',' : ''}fps=1000/${Math.round(opts.intervalMs)}${opts.causal ? ":round=up" : ""},scale=${width}:${height}:flags=area`,
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
@@ -140,6 +143,7 @@ export async function* sampleSpan(video: VideoInfo, o: SpanSampleOptions): Async
   const frameBytes = o.width * o.height * 3;
   const seekMs = Math.max(0, o.fromMs - 500 / (video.fps || 30));
   const durS = Math.max(0, (o.toMs - seekMs) / 1000);
+  const read = await readPicture(video.path, video.fps || 30, seekMs / 1000);
   // A whole stride of the source rate (60 → 15: every 4th frame): keep every stride-th decoded
   // frame from the seek point, which is the frame nearest fromMs. The fps filter would instead
   // keep the *last* frame of each output slot, one source frame late at 4:1.
@@ -152,9 +156,9 @@ export async function* sampleSpan(video: VideoInfo, o: SpanSampleOptions): Async
     'ffmpeg',
     [
       '-hide_banner', '-nostdin', '-v', 'error',
-      '-ss', (seekMs / 1000).toFixed(4), '-i', video.path, '-t', durS.toFixed(4),
+      '-ss', read.seekS.toFixed(4), '-i', video.path, '-t', (durS + seekMs / 1000 - read.seekS).toFixed(4),
       '-an', '-sn', '-dn',
-      '-vf', `${pick[0]},scale=${o.width}:${o.height}:flags=area`,
+      '-vf', `${read.filters}${pick[0]},scale=${o.width}:${o.height}:flags=area`,
       ...pick.slice(1),
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
     ],

@@ -43,10 +43,10 @@ per word. Public API (`src/speech/index.ts`):
      read alone would always seem to start at zero. The picture's start is the first frame a
      decoder shows: a clip cut out of a longer one without re-encoding keeps the packets back
      to the keyframe before the cut, and those are never shown.
-   - Not covered: a picture that starts after its sound (6 of 252 real videos checked, by 21 to
-     83 ms; a clip cut without re-encoding, or a recording cut mid-stream, can wait a second or
-     two for its first shown frame). A burn shows the picture from its first frame, so sound
-     that comes before it plays that much late, as it always has.
+   - A picture that starts after its sound (a clip cut without re-encoding, a recording cut
+     mid-stream) leaves the sound where it is: time starts with the sound, and a burn holds the
+     picture's first frame until its time comes (`core/picture.ts`). A burn from a start time
+     (`--from`) in MPEG-TS, MPEG-PS or Ogg can land on a later keyframe; that frame is held.
    - Not covered: frames stamped shorter than the samples they hold (edit points inside a
      track). Honouring those would mean cutting samples, and the rule never does: read sample
      after sample, the words run late by what they add up to (0.31 s by the end of the one real

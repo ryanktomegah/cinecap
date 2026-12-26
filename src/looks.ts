@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { pictureLead } from './core/picture.js';
 import type { LaidOutGroup, Timeline } from './core/types.js';
 import type { Word } from './core/types.js';
 import { captionVideo, getTranscript, type CaptionJob } from './pipeline.js';
@@ -49,7 +50,9 @@ export interface LooksResult {
 /** Longest window analysed for the sample: enough for a few captions, short enough to be quick. */
 const WINDOW_MS = 18000;
 
-function frameAt(input: string, tMs: number, width: number): Promise<Buffer> {
+async function frameAt(input: string, tMs: number, width: number): Promise<Buffer> {
+  // Until the picture starts, its first frame is what a burn shows.
+  if (await pictureLead(input, 1000) * 1000 >= tMs) tMs = 0;
   return new Promise((resolve, reject) => {
     const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-ss', (tMs / 1000).toFixed(3), '-i', input, '-frames:v', '1', '-vf', `scale=${width}:-2`, '-f', 'image2pipe', '-c:v', 'png', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];

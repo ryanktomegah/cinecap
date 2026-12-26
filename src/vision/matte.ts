@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { leadKey } from '../core/picture.js';
 import type { Box, MatteRef, MatteSource, SceneAnalysis } from '../core/types.js';
 import { analyzeScene, cacheKey } from './analyze.js';
 import { isConstantRate, sampleSpan } from './frames.js';
@@ -1631,8 +1632,10 @@ export async function computeMattes(videoPath: string, spans: Span[], opts: Matt
     ? computeSegments(scene).flatMap((sg) => (sg.speakerExtent ? [{ fromMs: sg.startMs, toMs: sg.endMs, box: sg.speakerExtent }] : []))
     : [];
   const speakerAt = (tMs: number) => speakerBoxes.find((sb) => tMs >= sb.fromMs && tMs < sb.toMs)?.box ?? null;
+  const late = await leadKey(videoPath);
   const key = createHash('sha256')
     .update(await cacheKey(videoPath, {
+      ...late,
       matte: MATTE_VERSION, fps, mw, mh, iw, ih,
       model: opts.infer ? 'injected' : `${modelPath.split('/').pop()}:${existsSync(modelPath) ? statSync(modelPath).size : 0}`,
       temporal: opts.temporal !== false, clean: opts.clean !== false, radius, tau, refine, tween,
@@ -1642,7 +1645,7 @@ export async function computeMattes(videoPath: string, spans: Span[], opts: Matt
     .slice(0, 32);
   const dir = opts.cacheDir ?? defaultMatteCacheDir();
   const path = join(dir, `${key}.mattes`);
-  const ref: MatteRef = { path, width: mw, height: mh, fps, spans: merged };
+  const ref: MatteRef = { path, width: mw, height: mh, fps, spans: merged, ...(late.picture ? { leadMs: late.picture } : {}) };
   const progress = opts.onProgress ?? (() => {});
   const padMs = radius * step;
   const maxK = Math.max(0, Math.ceil(video.durationMs / step) - 1);

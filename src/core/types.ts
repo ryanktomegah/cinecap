@@ -557,6 +557,8 @@ export interface MatteRef {
   fps: number;
   /** Time spans covered (only where a depth word is on screen). */
   spans: Array<{ fromMs: number; toMs: number }>;
+  /** The picture starts this long after the sound, and the mattes were timed for it. */
+  leadMs?: number;
 }
 
 /** Reads person mattes: coverage 0..1 per pixel at matte resolution, interpolated in time. */

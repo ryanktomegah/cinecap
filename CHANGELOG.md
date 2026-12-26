@@ -55,10 +55,12 @@
     The video is heard again only if its times were off by more than 50 ms.
   - A timeline saved by an earlier version keeps its old times, and its voice is mixed as
     before. Caption the video again to put it in step.
-  - Not fixed: a video whose picture starts after its sound. A burn shows the picture from its
-    first frame, so the sound plays that much late: 21 to 83 ms in 6 of 252 videos checked,
-    and up to a second or two in a clip cut without re-encoding that keeps sound from before
-    its first shown frame.
+- **A video whose picture starts after its sound** (many clips cut without re-encoding, a
+  recording cut mid-stream). A burn started such a picture at once, so it ran ahead of the
+  voice, the captions and the sounds to the end, by up to a second or two. Its first frame is
+  now held until its time comes, as players do. Speaker masks, faces, shot cuts and the
+  background under waiting words are read at the same times. Starts under a frame late are
+  left as they are, and any other video burns exactly as before.
 - Sounds are chosen by the right word's loudness after a digitally silent stretch (a muted
   take, a gap between clips). Such stretches were left out of the measurement, so every later
   word was judged by the loudness of a word after it, or by none. The choice and level of

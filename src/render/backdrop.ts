@@ -4,6 +4,7 @@
  */
 import { wordAppearMs } from './animate.js';
 import { spawn } from 'node:child_process';
+import { readPicture } from '../core/picture.js';
 import type { Timeline } from '../core/types.js';
 import { dimWindow, ghostKey, wordBox, type Backdrop } from './contrast.js';
 
@@ -84,12 +85,13 @@ export async function sampleBackdrop(
   const sx = sw / W;
   const sy = sh / H;
   const frameBytes = sw * sh * 3;
+  const read = await readPicture(input, timeline.video.fps || 30, lo / 1000, { ffmpeg });
   const args = [
     '-v', 'error', '-nostdin',
-    '-ss', (lo / 1000).toFixed(3), '-t', ((lastK + 1) * step / 1000 + 0.5).toFixed(3),
+    '-ss', read.seekS.toFixed(3), '-t', ((lastK + 1) * step / 1000 + 0.5 + lo / 1000 - read.seekS).toFixed(3),
     '-i', input,
     '-an', '-sn',
-    '-vf', `fps=${fps}:start_time=0,scale=${sw}:${sh}:flags=area:in_color_matrix=${opts.inMatrix ?? 'auto'}:in_range=auto:out_range=pc,format=rgb24`,
+    '-vf', `${read.filters}fps=${fps}:start_time=0,scale=${sw}:${sh}:flags=area:in_color_matrix=${opts.inMatrix ?? 'auto'}:in_range=auto:out_range=pc,format=rgb24`,
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
   ];
   await new Promise<void>((resolve, reject) => {

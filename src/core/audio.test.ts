@@ -132,11 +132,12 @@ describe('the rule that puts a track in step with the picture, on frames', () =>
     expect(clockOf(frames(200, (i, t) => t + (i === 0 ? 4800 : 2400)), HZ), '0.3 s, of which 0.15 s is taken back').toEqual(unsteady([{ before: 0, samples: 2400 }]));
   });
 
-  it('adds nothing before sound that starts before the picture, and puts what follows a later hole on the picture\'s time', () => {
+  it('adds nothing before sound that starts before the picture, and keeps a later hole whole', () => {
     expect(clockOf(frames(200, (_, t) => t), HZ, { soundAfterS: -0.2 })).toEqual(steady());
-    // Read from its first sample the track plays 0.2 s late; after a hole of 0.5 s it is 0.3 s early.
-    expect(clockOf(frames(200, (i, t) => t + (i >= 100 ? 8000 : 0)), HZ, { soundAfterS: -0.2 })).toEqual(steady([{ before: 32000, samples: 4800 }]));
-    expect(clockOf(frames(200, (i, t) => t + (i >= 100 ? 2400 : 0)), HZ, { soundAfterS: -0.2 }), 'a hole shorter than the track is late by').toEqual(steady());
+    // Such sound is where time starts, and the picture is held until its turn (picture.ts): what
+    // the timestamps leave out is what is missing, no more and no less.
+    expect(clockOf(frames(200, (i, t) => t + (i >= 100 ? 8000 : 0)), HZ, { soundAfterS: -0.2 })).toEqual(steady([{ before: 32000, samples: 8000 }]));
+    expect(clockOf(frames(200, (i, t) => t + (i >= 100 ? 2400 : 0)), HZ, { soundAfterS: -0.2 }), 'one shorter than that').toEqual(steady([{ before: 32000, samples: 2400 }]));
   });
 
   it('takes timestamps that ask for silence past the end of the picture for damage', () => {
@@ -770,6 +771,6 @@ describe.skipIf(process.platform === 'win32')('where the sound starts against th
   it('cannot tell when either is missing', async () => {
     expect((await pictureOf('no-such-file', { ffmpeg: standIn('no-picture', `${SOUND}\nexit 0`), ffprobe: 'no-such-ffprobe' })).soundAfterS).toBeNull();
     expect((await pictureOf('no-such-file', { ffmpeg: standIn('no-sound', `${SHOWN}\nexit 0`), ffprobe: 'no-such-ffprobe' })).soundAfterS).toBeNull();
-    expect((await pictureOf('no-such-file', { ffmpeg: join(dir, 'no-such-ffmpeg'), ffprobe: 'no-such-ffprobe' })), 'no ffmpeg at all').toEqual({ soundAfterS: null, lengthS: null });
+    expect((await pictureOf('no-such-file', { ffmpeg: join(dir, 'no-such-ffmpeg'), ffprobe: 'no-such-ffprobe' })), 'no ffmpeg at all').toMatchObject({ soundAfterS: null, lengthS: null });
   });
 });

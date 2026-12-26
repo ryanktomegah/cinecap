@@ -11,8 +11,8 @@
 // timestamps skip ahead by a tenth of a second or more and stay ahead. No sample of a track is
 // dropped or stretched. What else timestamps do is left out of it: running slow or fast against
 // the samples as a drifting recorder's do, wobbling, falling back, one stray value that the next
-// ones take back. Not covered: a picture that starts after its file does (a burn shows it from
-// its first frame, so sound that comes before it plays that much late, as it always has).
+// ones take back. Sound that starts before the picture is left where it is, and the picture
+// is held until its turn comes (picture.ts).
 import { execFile, spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
@@ -104,7 +104,7 @@ type Listing = ReturnType<ReturnType<typeof frameReader>['done']>;
  * the second one it writes to pipe:3. With `whatever`, what was listed stands even when ffmpeg
  * ends in an error.
  */
-function listed(ffmpeg: string, args: string[], two = false, whatever = false): Promise<[Listing, Listing]> {
+export function listed(ffmpeg: string, args: string[], two = false, whatever = false): Promise<[Listing, Listing]> {
   return new Promise((resolve, reject) => {
     const readers = [frameReader(HEARD_HZ), frameReader(HEARD_HZ)] as const;
     const child = spawn(ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe', ...(two ? ['pipe' as const] : [])] });
@@ -125,6 +125,8 @@ export interface Picture {
   soundAfterS?: number | null;
   /** How long the picture runs. */
   lengthS?: number | null;
+  /** A container that counts time from the earliest track in use (core/picture.ts). */
+  restarts?: boolean;
 }
 
 /** How a track is put in step with the picture. */
@@ -165,8 +167,11 @@ export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Pictu
   const n = frames.length;
   if (n === 0) return { silences: [], unsteady: false };
   const [hole, slack, stays] = [HOLE_S * sampleRate, SLACK_S * sampleRate, STAYS_S * sampleRate];
-  const shift = picture.soundAfterS == null ? 0 : picture.soundAfterS * sampleRate - frames[0]!.at;
-  const pictureEnds = picture.lengthS == null ? Infinity : picture.lengthS * sampleRate + stays;
+  // Sound that starts before the picture is where time starts: the picture is held until its
+  // turn comes (core/picture.ts), and ends that much later.
+  const late = Math.max(0, -(picture.soundAfterS ?? 0)) * sampleRate;
+  const shift = picture.soundAfterS == null ? 0 : picture.soundAfterS * sampleRate + late - frames[0]!.at;
+  const pictureEnds = picture.lengthS == null ? Infinity : late + picture.lengthS * sampleRate + stays;
   // Where each frame starts in the track, and how far ahead of that its timestamp puts it.
   const starts = new Float64Array(n);
   const ahead = new Float64Array(n);
@@ -221,6 +226,11 @@ export function withSilences(pcm: Int16Array, silences: Silence[]): Int16Array {
   return out;
 }
 
+/** ffmpeg arguments that list the first frame of a video's sound (standard output) and of its picture (pipe:3), read together from `fromS`. */
+export const soundAndPicture = (video: string, fromS = 0): string[] => ['-nostdin', '-v', 'error',
+  ...(fromS > 0 ? ['-ss', fromS.toFixed(3)] : []), '-i', video, ...HEARD, '-frames:a', '1', '-f', 'framecrc', 'pipe:1',
+  '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=2:2', '-fps_mode', 'passthrough', '-enc_time_base', 'demux', '-f', 'framecrc', 'pipe:3'];
+
 /**
  * Where a video's sound starts against its picture, and how long the picture runs. Both tracks
  * are read in one run, as a burn reads them: MPEG-TS, MPEG-PS and Ogg count their time from the
@@ -234,25 +244,24 @@ export function withSilences(pcm: Int16Array, silences: Silence[]): Int16Array {
  */
 export async function pictureOf(video: string, tools: { ffmpeg?: string; ffprobe?: string } = {}): Promise<Picture> {
   const ffmpeg = tools.ffmpeg ?? 'ffmpeg';
-  const starts = listed(ffmpeg, ['-nostdin', '-v', 'error', '-i', video, ...HEARD, '-frames:a', '1', '-f', 'framecrc', 'pipe:1',
-    '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=2:2', '-fps_mode', 'passthrough', '-enc_time_base', 'demux', '-f', 'framecrc', 'pipe:3'], true, true)
+  const starts = listed(ffmpeg, soundAndPicture(video), true, true)
     .then(([heard, shown]) => {
       const [sound, picture] = [heard.first(0), shown.first(0)];
       return sound === null || picture === null ? null : sound - picture;
     }, () => null);
   const ffprobe = tools.ffprobe ?? (ffmpeg.endsWith('ffmpeg') ? ffmpeg.slice(0, -6) + 'ffprobe' : 'ffprobe');
   const length = exec(ffprobe, ['-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=duration:stream_tags:format=duration', '-of', 'json', video], { maxBuffer: 1 << 22 })
+    '-show_entries', 'stream=duration:stream_tags:format=duration,format_name', '-of', 'json', video], { maxBuffer: 1 << 22 })
     .then(({ stdout }) => {
-      const j = JSON.parse(stdout) as { streams?: Array<{ duration?: string; tags?: Record<string, string> }>; format?: { duration?: string } };
+      const j = JSON.parse(stdout) as { streams?: Array<{ duration?: string; tags?: Record<string, string> }>; format?: { duration?: string; format_name?: string } };
       // The picture's own length first: a damaged audio track stretches the file's. Matroska
       // keeps it in a tag when the muxer wrote one; a file that says it nowhere (NUT) gives the
       // file's length, and the check against damage is then only as good as that.
       const tag = Object.entries(j.streams?.[0]?.tags ?? {}).find(([k]) => /^duration/i.test(k))?.[1];
       const s = [Number(j.streams?.[0]?.duration), clockTime(tag), Number(j.format?.duration)].find((x) => Number.isFinite(x) && x > 0);
-      return s ?? null;
-    }, () => null);
-  return { soundAfterS: await starts, lengthS: await length };
+      return { lengthS: s ?? null, restarts: /^(mpegts|mpeg|ogg)$/.test(j.format?.format_name ?? '') };
+    }, () => ({ lengthS: null, restarts: false }));
+  return { soundAfterS: await starts, ...await length };
 }
 
 /** "01:10:00.500000000", as Matroska tags a track's length, in seconds; NaN for anything else. */
