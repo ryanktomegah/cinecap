@@ -553,6 +553,20 @@ describe.skipIf(!hasFfmpeg)('the mixed effects, run for real', () => {
     expect(level(x, 0.02, 0.08), 'the voice is in the mix').toBeGreaterThan(LOUD); // measured 0.28
   }, STUCK_MS);
 
+  it('lists a loudness for every tenth of a second, also where the track goes digitally silent', async () => {
+    // The meter prints "nan" for such tenths. Left out, 36 of the 70 here, the voice that comes
+    // back at 5 s was listed at 1.4 s, and a word said there had no loudness at all.
+    const file = join(dir, 'goes-silent.wav');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*300*t)*(lt(t,1)+gt(t,5))':s=48000:d=7", '-c:a', 'pcm_s16le', file], { timeout: STUCK_MS });
+    const { momentary, voiceDb } = await measureSource('ffmpeg', file);
+    expect(momentary.length).toBeGreaterThanOrEqual(69); // 70
+    expect(momentary.length).toBeLessThanOrEqual(71);
+    expect(momentary.every(Number.isFinite)).toBe(true);
+    expect(Math.max(...momentary.slice(20, 50)), 'nothing from 2 s to 5 s').toBeLessThan(-70);
+    expect(Math.min(...momentary.slice(55, 69)), 'the voice from 5 s').toBeGreaterThan(-20); // -12
+    expect(voiceDb, 'the level of the whole voice does not count silence').toBeLessThan(0);
+  }, STUCK_MS);
+
   it('treats a voice track with no sound in it as no voice at all', () => {
     // An audio track that holds no frame, or a preview that starts after the audio has ended.
     // The silence that pads such a voice carries no timestamp unless the mix stamps it, and the

@@ -356,8 +356,6 @@ const SILENT_LUFS = -120.7;
  * A loudness series, one value per tenth of a second of the track, with those silences in it:
  * each value where the picture's clock has it, silence in between. Done here and not in ffmpeg:
  * the level of the whole track must not move with the silences, and a long one costs nothing.
- * (The series itself is ffmpeg's as it always was: where a track goes digitally silent after
- * sound the meter prints no number, those tenths are missing, and what follows sits early.)
  */
 export function seriesInStep(series: number[], silences: Silence[]): number[] {
   if (silences.length === 0) return series;
@@ -384,7 +382,9 @@ export async function measureSource(ffmpeg: string, path: string, silences: Sile
   const { log, frames } = await new Promise<{ log: string; frames: string }>((resolve, reject) =>
     execFile(ffmpeg, args, { maxBuffer: 64 << 20 }, (err, frames, log) => err ? reject(err) : resolve({ log, frames })));
   const level = Number(/Integrated loudness:\s*I:\s*([-\d.]+) LUFS/.exec(log)?.[1]);
-  const momentary = Array.from(frames.matchAll(/lavfi.r128.M=([-\d.]+)/g), (m) => Number(m[1]));
+  // Digital silence after sound comes as "nan". It is a tenth of a second like any other: left
+  // out, every word after it would be looked up at another word's loudness.
+  const momentary = Array.from(frames.matchAll(/lavfi\.r128\.M=(\S+)/g), (m) => Number.isFinite(Number(m[1])) ? Number(m[1]) : SILENT_LUFS);
   // Silence, sub-400 ms clips and very low room tone are not useful references.
   const voiceDb = Number.isFinite(level) && level > -50 ? Math.max(-12, Math.min(24, TARGET_LUFS - level)) : 0;
   return { voiceDb, momentary: seriesInStep(momentary, silences) };

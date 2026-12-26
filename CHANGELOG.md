@@ -59,6 +59,10 @@
     first frame, so the sound plays that much late: 21 to 83 ms in 6 of 252 videos checked,
     and up to a second or two in a clip cut without re-encoding that keeps sound from before
     its first shown frame.
+- Sounds are chosen by the right word's loudness after a digitally silent stretch (a muted
+  take, a gap between clips). Such stretches were left out of the measurement, so every later
+  word was judged by the loudness of a word after it, or by none. The choice and level of
+  sounds can change in videos that have them.
 - A stretch of audio with nothing recorded in it is no longer given to whisper.
 - A transcript cache folder that cannot be written no longer fails a run.
 
