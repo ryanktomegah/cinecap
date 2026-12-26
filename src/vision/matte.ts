@@ -1632,7 +1632,7 @@ export async function computeMattes(videoPath: string, spans: Span[], opts: Matt
     ? computeSegments(scene).flatMap((sg) => (sg.speakerExtent ? [{ fromMs: sg.startMs, toMs: sg.endMs, box: sg.speakerExtent }] : []))
     : [];
   const speakerAt = (tMs: number) => speakerBoxes.find((sb) => tMs >= sb.fromMs && tMs < sb.toMs)?.box ?? null;
-  const late = await leadKey(videoPath);
+  const late = await leadKey(videoPath, () => video.fps);
   const key = createHash('sha256')
     .update(await cacheKey(videoPath, {
       ...late,

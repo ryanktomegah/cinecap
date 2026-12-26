@@ -129,6 +129,15 @@ export interface Picture {
   restarts?: boolean;
 }
 
+/** A picture waits for its first keyframe, seconds at the most. A sound stamped further ahead of it than this is damage. */
+const MOST_LEAD_S = 30;
+
+/** How long the picture is held for sound that starts before it, in seconds; 0 when it is not, or when that is not believed. */
+export function believedLead(picture: Picture): number {
+  const leadS = Math.max(0, -(picture.soundAfterS ?? 0));
+  return leadS <= MOST_LEAD_S && (picture.lengthS == null || leadS < picture.lengthS) ? leadS : 0;
+}
+
 /** How a track is put in step with the picture. */
 export interface SoundClock {
   /** Each as the count of the track's own samples it goes in before, and its length. */
@@ -169,7 +178,7 @@ export function clockOf(frames: AudioFrame[], sampleRate: number, picture: Pictu
   const [hole, slack, stays] = [HOLE_S * sampleRate, SLACK_S * sampleRate, STAYS_S * sampleRate];
   // Sound that starts before the picture is where time starts: the picture is held until its
   // turn comes (core/picture.ts), and ends that much later.
-  const late = Math.max(0, -(picture.soundAfterS ?? 0)) * sampleRate;
+  const late = believedLead(picture) * sampleRate;
   const shift = picture.soundAfterS == null ? 0 : picture.soundAfterS * sampleRate + late - frames[0]!.at;
   const pictureEnds = picture.lengthS == null ? Infinity : late + picture.lengthS * sampleRate + stays;
   // Where each frame starts in the track, and how far ahead of that its timestamp puts it.
@@ -227,8 +236,8 @@ export function withSilences(pcm: Int16Array, silences: Silence[]): Int16Array {
 }
 
 /** ffmpeg arguments that list the first frame of a video's sound (standard output) and of its picture (pipe:3), read together from `fromS`. */
-export const soundAndPicture = (video: string, fromS = 0): string[] => ['-nostdin', '-v', 'error',
-  ...(fromS > 0 ? ['-ss', fromS.toFixed(3)] : []), '-i', video, ...HEARD, '-frames:a', '1', '-f', 'framecrc', 'pipe:1',
+export const soundAndPicture = (video: string, fromS = 0, sound = true): string[] => ['-nostdin', '-v', 'error',
+  ...(fromS > 0 ? ['-ss', fromS.toFixed(3)] : []), '-i', video, ...(sound ? [...HEARD, '-frames:a', '1', '-f', 'framecrc', 'pipe:1'] : []),
   '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=2:2', '-fps_mode', 'passthrough', '-enc_time_base', 'demux', '-f', 'framecrc', 'pipe:3'];
 
 /**

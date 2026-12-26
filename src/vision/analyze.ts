@@ -130,7 +130,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
 
   let cacheFile: string | null = null;
   if (!opts.noCache) {
-    cacheFile = join(cacheDir, `${await cacheKey(path, { ...keyOpts, ...await leadKey(path) })}.json`);
+    cacheFile = join(cacheDir, `${await cacheKey(path, { ...keyOpts, ...await leadKey(path, async () => (await probeVideo(path)).fps) })}.json`);
     try {
       const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as SceneAnalysis;
       cached.video.path = path;

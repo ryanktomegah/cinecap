@@ -509,7 +509,7 @@ export async function renderVideo(timeline: Timeline, opts: EncodeOptions): Prom
     const spans = foregroundSpans(timeline.groups);
     const ref = timeline.mattes;
     // Mattes saved before a late picture was held in its place are timed from its first frame.
-    const { picture } = await leadKey(timeline.video.path);
+    const { picture } = await leadKey(timeline.video.path, () => timeline.video.fps);
     if (!ref || ref.leadMs !== picture || spans.some(s => !ref.spans.some(r => r.fromMs <= s.fromMs && r.toMs >= Math.min(s.toMs, timeline.video.durationMs)))) {
       const { computeMattes } = await import('../vision/index.js');
       timeline.mattes = await computeMattes(timeline.video.path, spans);

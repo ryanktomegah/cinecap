@@ -10,7 +10,7 @@ import { bundledSfxDir } from '../render/sfx.js';
 import { detectCuts } from '../vision/cuts.js';
 import { sampleFrames, sampleSpan, type RgbFrame } from '../vision/frames.js';
 import { probeVideo } from '../vision/probe.js';
-import { clockOf } from './audio.js';
+import { believedLead, clockOf } from './audio.js';
 import { heldPicture, leadKey, pictureLead } from './picture.js';
 
 // Every burn masks the speaker. There is nobody here: an empty mask, in place of the network.
@@ -45,6 +45,20 @@ describe('the filters that hold a picture until its time', () => {
     // The sound is where time starts, so half a second left out of it is half a second of silence.
     const frames = Array.from({ length: 200 }, (_, i) => ({ at: i * 320 + (i >= 100 ? 8000 : 0), samples: 320 }));
     expect(clockOf(frames, 16000, { soundAfterS: -0.6, lengthS: 4 }).silences).toEqual([{ before: 32000, samples: 8000 }]);
+  });
+});
+
+describe('a sound stamped far ahead of its picture', () => {
+  it('is not believed, by the picture or by the sound', () => {
+    // Four frames, then the rest 45 s on, where the picture is: the first stamps are damage.
+    const frames = Array.from({ length: 200 }, (_, i) => ({ at: i * 1024 + (i >= 4 ? 45 * 16000 : 0), samples: 1024 }));
+    for (const lengthS of [40, 1040, null]) {
+      expect(believedLead({ soundAfterS: -45, lengthS })).toBe(0);
+      const added = clockOf(frames, 16000, { soundAfterS: -45, lengthS }).silences.reduce((n, s) => n + s.samples, 0);
+      expect(added, `picture of ${lengthS} s`).toBeLessThan(16000);
+    }
+    expect(believedLead({ soundAfterS: -1.8, lengthS: 40 })).toBe(1.8);
+    expect(believedLead({ soundAfterS: 0.3, lengthS: 40 })).toBe(0);
   });
 });
 
@@ -123,9 +137,28 @@ describe.skipIf(!can)('a clip whose picture starts after its sound', () => {
     expect(under!.fill, `${kind}, backdrop`).toBeGreaterThan(0.5);
   }, 60000);
 
+  it.each([['with sound', 25, true], ['without sound', 25, false], ['with 20 s between keyframes', 500, true]])(
+    'reads a long transport stream at the right place (%s)', async (what, gop, sound) => {
+      // Flashes of one frame at 13 s and 26.4 s, both past the reach of one step back.
+      const long = join(dir, `long-${gop}-${sound}.ts`);
+      ff('-f', 'lavfi', '-i', `color=black:s=64x48:r=${FPS}:d=30,drawbox=enable='between(t,12.99,13.03)+between(t,26.39,26.43)':color=white:t=fill`,
+        ...(sound ? ['-f', 'lavfi', '-i', 'sine=d=30', '-c:a', 'aac'] : []),
+        '-c:v', 'libx264', '-g', String(gop), '-sc_threshold', '0', '-pix_fmt', 'yuv420p', long);
+      const v = await probeVideo(long);
+      for (const at of [13, 26.4]) {
+        const seen: number[] = [];
+        for await (const f of sampleSpan(v, { fromMs: at * 1000 - 520, toMs: at * 1000 + 400, fps: FPS, width: 16, height: 12 })) if (f.data[0]! > 120) seen.push(f.tMs);
+        expect(seen.length, `${what}, ${at} s: seen once`).toBe(1);
+        expect(Math.abs(seen[0]! - at * 1000), `${what}, ${at} s: ${seen[0]}`).toBeLessThanOrEqual(41);
+      }
+    }, 60000);
+
   it('keys what is cached of such a video apart, and of no other', async () => {
-    expect(await leadKey(file('mp4'))).toEqual({ picture: 587 });
-    expect(await leadKey(join(dir, 'src.mp4'))).toEqual({});
+    expect(await leadKey(file('mp4'), () => FPS)).toEqual({ picture: 587 });
+    expect(await leadKey(join(dir, 'src.mp4'), () => FPS)).toEqual({});
+    // The 21 ms an AAC track leads by in Matroska and MPEG-TS is under a frame: masks are kept.
+    ff('-i', join(dir, 'src.mp4'), '-c', 'copy', join(dir, 'src.ts'));
+    expect(await leadKey(join(dir, 'src.ts'), () => FPS)).toEqual({});
     expect(await pictureLead(join(dir, 'src.mp4'), FPS)).toBe(0);
     expect(await pictureLead(join(dir, 'src.mp4'), FPS, 1.234)).toBe(0);
   }, 30000);
