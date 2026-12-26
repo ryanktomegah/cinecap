@@ -16,7 +16,8 @@ import {
 } from './core/types.js';
 import { layoutGroups, registerFonts } from './layout/index.js';
 import { renderVideo, writePreview } from './render/index.js';
-import { fitForeground, foregroundSpans, foregroundTimeline } from './render/foreground.js';
+import { fitCaption } from './render/readable.js';
+import { foregroundSpans, foregroundTimeline } from './render/foreground.js';
 import {
   applyFixes,
   direct,
@@ -103,6 +104,17 @@ export interface CaptionResult {
 
 export function behindSpans(timeline: Pick<Timeline, 'groups'>) {
   return foregroundSpans(timeline.groups);
+}
+
+/** Coalesce a flash at a look boundary before timing the visual and sound
+ * passes. Adjacent looks may both lead the same cluster of fast words. */
+export function mergeFlashPages(pages: CaptionGroup[], looks: Preset[]) {
+  for (let i = pages.length - 2; i >= 0; i--) {
+    const a = pages[i]!, b = pages[i + 1]!;
+    if (a.endMs - a.startMs >= 140 || b.startMs - a.endMs > 180 || a.words.length + b.words.length > 8) continue;
+    pages.splice(i, 2, { ...b, startMs: a.startMs, words: [...a.words, ...b.words] });
+    looks.splice(i, 1);
+  }
 }
 
 function treatmentSummary(groups: CaptionGroup[]): string {
@@ -287,6 +299,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
       if (grouped[i]!.endMs > grouped[i + 1]!.startMs) grouped[i] = { ...grouped[i]!, endMs: grouped[i + 1]!.startMs };
     }
     grouped = grouped.map((g) => ({ ...g, startMs: Math.max(0, g.startMs), endMs: Math.min(g.endMs, scene.video.durationMs) }));
+    if (style.position === 'auto') mergeFlashPages(grouped, lookOf);
   } else {
     grouped = clipGroups(groupWords(words, { ...grouping, language: transcript.language, minTailMs: visual ? 240 : undefined,
       danglingScale: style.lockup && style.lockup !== 'none' ? 2.5 : undefined }), scene.video.durationMs, job.fromMs, job.toMs);
@@ -450,7 +463,8 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   // needs the subject in front. Layout hints only decide the initial placement.
   timeline = foregroundTimeline(timeline);
   let mattes: MatteSource | undefined;
-  const depthSpans = behindSpans(timeline);
+  // A failed initial layout can still recover at final fit. Reserve its matte too.
+  const depthSpans = foregroundSpans(visualGroups);
   if (depthSpans.length && (job.output || job.previewDir)) {
     log('depth', `protecting the speaker across ${depthSpans.length} captions`);
     const ref = await computeMattes(input, depthSpans, { onProgress: (p) => progress('depth', p) });
@@ -461,7 +475,7 @@ export async function captionVideo(job: CaptionJob): Promise<CaptionResult> {
   timeline.groups = timeline.groups.map((g, i) => {
     const panel = panels[i];
     if (panel) g = { ...g, surface: panel.light ? 'light' : 'dark', region: panel.region };
-    return fitForeground(g, timeline.video, mattes, layoutOpts.protectedFaces[i], style.position === 'auto', true, timeline);
+    return fitCaption(g, visualGroups[i]!, timeline, mattes, layoutOpts.protectedFaces[i]!);
   });
 
   if (direction) timeline.direction = direction;

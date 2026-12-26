@@ -633,10 +633,12 @@ export function planCaptionPlacement(
     // A cut right at a caption's edge would leave a sliver: the same words flashing somewhere
     // else for a frame or two. The caption cuts with the shot instead; the sliver is dropped.
     const kept = touching.filter((seg) => overlap(seg) >= MIN_SLICE_MS);
+    // When every piece is short, dropping slivers would erase the cue.
+    // Keep one position for its full duration and guard faces on both sides.
     const segments = kept.length ? kept : touching.slice(0, 1);
     segments.forEach((seg, index) => {
-      const startMs = Math.max(group.startMs, seg.startMs);
-      const endMs = Math.min(group.endMs, seg.endMs);
+      const startMs = kept.length ? Math.max(group.startMs, seg.startMs) : group.startMs;
+      const endMs = kept.length ? Math.min(group.endMs, seg.endMs) : group.endMs;
       const split = startMs !== group.startMs || endMs !== group.endMs;
       const slice = split ? {
         ...group, id: index === 0 ? group.id : nextId++, startMs, endMs,
@@ -655,6 +657,14 @@ export function planCaptionPlacement(
       const faces = samples.length ? samples.flatMap((sample) => sample.faces) : [
         ...(seg.speakerExtent ? [seg.speakerExtent] : []), ...seg.others,
       ];
+      // A fragment shorter than the detector cadence may have no sample
+      // of its own. Include its shot's tracks when a cue bridges the cut.
+      if (!kept.length && touching.length > 1) {
+        for (const part of touching) {
+          if (part.speakerExtent) faces.push(part.speakerExtent);
+          faces.push(...part.others);
+        }
+      }
       // Shot-wide percentiles deliberately ignore outliers. A caption that would hit one of the
       // actual detected faces must have its own safer region, even inside a stable shot.
       const guarded = avoidBoxes(seg.region, faces, 0.18, 0.10);

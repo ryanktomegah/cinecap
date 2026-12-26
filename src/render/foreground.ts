@@ -1,4 +1,4 @@
-import type { Box, LaidOutGroup, MatteSource, StyleOptions, Timeline } from '../core/types.js';
+import type { Box, CaptionGroup, LaidOutGroup, MatteSource, StyleOptions, Timeline } from '../core/types.js';
 import { activeObstacles } from '../vision/graphics.js';
 import { safeRect } from '../vision/regions.js';
 import { motionRect } from '../layout/engine.js';
@@ -13,7 +13,7 @@ export function foregroundTimeline(t: Timeline): Timeline {
   })) };
 }
 
-export function foregroundSpans(groups: Timeline['groups']) {
+export function foregroundSpans(groups: ReadonlyArray<LaidOutGroup | CaptionGroup>) {
   return groups.filter(g => g.words.length && g.endMs > g.startMs).map(g => ({
     fromMs: Math.max(0, Math.min(g.animationStartMs ?? g.startMs, g.startMs) - 200),
     toMs: Math.max(g.animationEndMs ?? g.endMs, g.endMs),
@@ -43,7 +43,7 @@ function footprint(g: LaidOutGroup, style: StyleOptions, cx: number, cy: number)
  * preferable to uncovering it in front of the subject. Use a summed area table
  * of the union of sampled silhouettes. Final compositing uses the full matte. */
 export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: MatteSource | undefined,
-  faces: Box[] = [], tuck = true, wrap = true, timeline?: Pick<Timeline, 'style' | 'obstacles'>): LaidOutGroup {
+  faces: Box[] = [], tuck = true, wrap = true, timeline?: Pick<Timeline, 'style' | 'obstacles'>, minPx = 0): LaidOutGroup {
   if (!g.words.length || !g.bbox || !(g.endMs > g.startMs)) return g;
   const { width: W, height: H } = video;
   const { x, y, w, h } = g.bbox;
@@ -125,7 +125,12 @@ export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: 
     best = score; bx = X; by = Y; scale = s;
   }
   consider(cx, cy, 1);
-  for (const s of [1, .88, .75, .62, .53, .44]) {
+  // A recovery layout has already traded its display styling for legibility.
+  // Try the exact size limit too, so a discrete step cannot skip a valid fit.
+  const limit = minPx / Math.min(...g.words.map(w => w.fontSizePx));
+  const scales = [1, .88, .75, .62, .53, .44].filter(s => s > limit);
+  if (limit > 0 && limit <= 1) scales.push(limit);
+  for (const s of scales) {
     if (best < (1 - s) * .86) break;
     if (protect) consider((bounds.l + bounds.r) * W / 2, (bounds.t + bounds.b) * H / 2, s);
     for (let j = -4; j <= 4; j++) for (let i = -18; i <= 18; i++)
@@ -146,7 +151,7 @@ export function fitForeground(g: LaidOutGroup, video: Timeline['video'], masks: 
         return { ...a, x: cx - a.width / 2, y, line };
       });
       const stack = { ...g, words, bbox: { x: cx - width / 2, y: cy - height / 2, w: width, h: height } };
-      const fitted = fitForeground(stack, video, masks, faces, tuck, false, timeline);
+      const fitted = fitForeground(stack, video, masks, faces, tuck, false, timeline, minPx);
       if (fitted.words.length) return fitted;
     }
   }

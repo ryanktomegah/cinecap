@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeObstacles, clearRegion, graphicSample, panelEdges } from './graphics.js';
+import { activeObstacles, clearRegion, graphicSample, panelEdges, trackDividers } from './graphics.js';
 import { mergeLines, trackTextRegions } from './textdet.js';
 import type { Box } from '../core/types.js';
 
@@ -63,6 +63,19 @@ describe('space on graphics', () => {
     const edge = panelEdges(f)[0]!;
     expect(edge.h).toBe(1);
     expect(edge.x).toBeCloseTo(.2, 1);
+  });
+
+  it('keeps a four-person grid open when the first frame only shows the horizontal seam', () => {
+    const horizontal = { ...whole, y: .495, h: .01, score: .9 };
+    const vertical = { ...whole, x: .495, w: .01, score: .9 };
+    const dividers = trackDividers([
+      { tMs: 0, blocks: [horizontal] },
+      { tMs: 500, blocks: [vertical, horizontal] },
+      { tMs: 1000, blocks: [vertical, horizontal] },
+    ], 500);
+    expect(dividers).toHaveLength(2);
+    expect(clearRegion(whole, dividers)?.w).toBeGreaterThan(.45);
+    expect(clearRegion(whole, dividers)?.h).toBeGreaterThan(.45);
   });
 
   it('protects timed labels and products only while visible, including a late entrance', () => {

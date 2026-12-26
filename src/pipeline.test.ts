@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE } from './core/types.js';
-import { behindSpans, clipGroups, mergePartial, mergeStyle } from './pipeline.js';
+import { behindSpans, clipGroups, mergeFlashPages, mergePartial, mergeStyle } from './pipeline.js';
 import { PRESETS } from './presets.js';
 
 describe('style merging', () => {
@@ -69,4 +69,19 @@ describe('looks menu', () => {
       expect(p.style.lockupDensity, name).toBeGreaterThan(0);
     }
   });
+});
+
+it('keeps both sides of a zero-length look change and the matching next style', () => {
+  const word = (text: string, startMs: number) => ({ text, startMs, endMs: startMs + 40,
+    confidence: .99, tier: 'normal' as const });
+  const pages = [
+    { id: 1, startMs: 500, endMs: 500, words: [word('We', 500), word('should', 540)] },
+    { id: 2, startMs: 500, endMs: 780, words: [word('all', 580)] },
+    { id: 3, startMs: 800, endMs: 1200, words: [word('stay', 800)] },
+  ];
+  const looks = [PRESETS.headline!, PRESETS.hero!, PRESETS.headline!];
+  mergeFlashPages(pages, looks);
+  expect(pages.map(g => g.words.map(w => w.text))).toEqual([['We', 'should', 'all'], ['stay']]);
+  expect(looks).toEqual([PRESETS.hero, PRESETS.headline]);
+  expect(pages[0]!.endMs).toBe(780);
 });

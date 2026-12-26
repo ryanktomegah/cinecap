@@ -12,12 +12,12 @@ import { ObjectDetector, obstaclesOf, trackObjects, type ObjectSample } from './
 import { gridSize, lumaThumb, poolMap, rescaleGrid, SaliencyModel, saliencyPerShot, thumbDiff, U2NET_INPUT, type SaliencySample } from './saliency.js';
 import { sampleFrames } from './frames.js';
 import { probeVideo } from './probe.js';
-import { graphicSample, panelEdges } from './graphics.js';
+import { graphicSample, panelEdges, trackDividers } from './graphics.js';
 import { mergeLines, TextDetector, trackTextRegions, type TextSample } from './textdet.js';
 import { FaceDetector } from './yunet.js';
 
 /** Bump when any algorithm or threshold changes so stale cache entries are ignored. */
-export const CACHE_VERSION = 9;
+export const CACHE_VERSION = 10;
 
 /** Reason string of the most recent uncached colour derivation (debug tooling only). */
 export let lastColorReason = '';
@@ -225,7 +225,7 @@ export async function analyzeScene(path: string, opts: AnalyzeOptions = {}): Pro
   if (textDet) {
     const intervalMs = textStride * faceEveryMs;
     result.textRegions = trackTextRegions(textSamples, { intervalMs, singleScore: .95 });
-    const dividers = trackTextRegions(edges, { intervalMs, maxGapMs: 0 });
+    const dividers = trackDividers(edges, intervalMs);
     if (dividers.length) result.dividers = dividers;
   }
   if (keyOpts.detectObjects) result.objects = trackObjects(objSamples.sort((a, b) => a.tMs - b.tMs), cuts, video.durationMs);

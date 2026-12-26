@@ -358,6 +358,17 @@ describe('caption placement across a cut', () => {
 
 
 describe('slivers at a cut', () => {
+  it('preserves one short cue across the cut when neither piece lasts long enough alone', () => {
+    const left = face(.15, .2, .2, .4), right = face(.65, .2, .2, .4);
+    const sc = scene(LANDSCAPE, 2000, t => t < 1000 ? [left] : [right], [1000]);
+    const cue: CaptionGroup = { id: 7, startMs: 980, endMs: 1200,
+      words: [{ text: 'make', startMs: 1020, endMs: 1180, confidence: null, tier: 'key' }] };
+    const fits = planCaptionPlacement([cue], sc, 'auto');
+    expect(fits.map(f => f.group)).toEqual([cue]);
+    expect(fits[0]!.faces.map(f => f.x)).toEqual(expect.arrayContaining([left.x, right.x]));
+  });
+
+
   it('drops a frame-long piece instead of flashing the words in a new place', () => {
     const left = face(0.15, 0.2, 0.2, 0.4);
     const right = face(0.65, 0.2, 0.2, 0.4);

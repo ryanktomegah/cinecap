@@ -1,4 +1,5 @@
 import type { Box, GraphicSample, LaidOutGroup, Region, TextRegion, Timeline } from '../core/types.js';
+import { trackTextRegions, type TextSample } from './textdet.js';
 import { OBJECT_HARD_MAX_AREA } from './regions.js';
 import type { RgbFrame } from './frames.js';
 
@@ -132,4 +133,13 @@ export function panelEdges({ width, height, data }: RgbFrame): Array<Box & { sco
   scan(true, width, height);
   scan(false, height, width);
   return edges;
+}
+
+/** Perpendicular seams intersect at the panel corners. Joining their tracks
+ * would turn a two-by-two grid into a single full-screen obstacle. */
+export function trackDividers(samples: TextSample[], intervalMs: number): TextRegion[] {
+  const tracks = (vertical: boolean) => trackTextRegions(samples.map(({ tMs, blocks }) => ({
+    tMs, blocks: blocks.filter(b => (b.h > b.w) === vertical),
+  })), { intervalMs, maxGapMs: 0 });
+  return [...tracks(true), ...tracks(false)];
 }
